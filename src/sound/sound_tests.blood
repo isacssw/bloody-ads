@@ -114,3 +114,14 @@ test "what cannot be played or placed is a fault" {
     m.bed(tone(400.0, 1.0, 0.2).part(0.0, std.f32.NAN), 0.0, 0.0)
     assert m.faults.len() == 3 && m.cues.len() == 2
 }
+test "what is heard of a clip leaves out the silence around it" {
+    let c = silence(1.0)
+    c.lay(tone(400.0, 0.25, 0.5), 0.5, 0.0, 0.0)
+    let h = c.heard()
+    assert near(h.from, 0.5, 0.001) && near(h.to, 0.75, 0.001) && silence(1.0).heard().length() == 0.0
+}
+test "a voice keeps the name of its file into the mix" {
+    let m = Mix.new(3.0, [Named { name: "hook", clip: .Some(tone(400.0, 1.0, 0.2)) }])
+    if m.file("hook") is .Some(v) { m.speak(v.part(0.0, 0.5), 1.0, 0.0) }
+    assert m.cues[0].name == "hook" && near(m.length_of("hook"), 1.0, 0.001) && m.length_of("nobody") == 0.0
+}

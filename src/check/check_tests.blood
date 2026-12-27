@@ -170,3 +170,14 @@ test "sound, voice and loudness" {
     assert heard({ mut m => m.speak(talk(2.0), 5.0, 0.0) }) == ["voice"]
     assert heard({ mut m => m.target = -40.0; m.speak(talk(4.0), 0.5, 0.0) }) == ["loudness"]
 }
+/// The rules that a voice called "v", two seconds long and laid at `at`, trips.
+priv fn told_of(at: f32, scene: str, stale: str) -> Vec<str> {
+    let m = sound.Mix.new(12.0, [sound.Named { name: "v", clip: .Some(talk(2.0)) }])
+    if m.file("v") is .Some(v) { m.speak(v, at, 0.0) }
+    [x.rule.clone() for x in spoken(m, .Some(sound_cut()), [Voice { name: "v", scene: scene.clone(), stale: stale.clone() }])]
+}
+test "voice, for one that belongs to a scene" {
+    assert told_of(3.5, "b", "") == [] && told_of(2.0, "", "") == []
+    assert told_of(7.0, "b", "") == ["voice"] && told_of(2.0, "b", "") == ["voice"] && told_of(3.5, "nobody", "") == ["voice"]
+}
+test "script" { assert told_of(3.5, "b", "it has changed") == ["script"] }

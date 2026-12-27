@@ -1,7 +1,7 @@
 /// The commands of an ad.
 namespace host
 
-priv struct Asked { cmd: str, sets: Vec<(str, str)>, take: str, save: str, format: str, at: f32, feed: bool, ui: bool, json: bool, stills: bool, mute: bool, crop: str, out: str }
+priv struct Asked { cmd: str, sets: Vec<(str, str)>, take: str, save: str, format: str, at: f32, feed: bool, ui: bool, json: bool, stills: bool, mute: bool, crop: str, out: str, voice: Wanted = Wanted {} }
 priv fn usage(ad: str) -> str {
     "bloody-ads <command> $ad [--set name=\"value\"]... [--take name]
 
@@ -16,6 +16,10 @@ priv fn usage(ad: str) -> str {
   probe                                    what ffprobe says about the MP4s in out/
   proof                                    contact, feed, strip and story of every canvas
   params                                   what --set may change
+  voice    [--say \"text\" | --script file] [--voice af_heart] [--speed 1.0]   speak ads/$ad/voice.txt with Kokoro
+           --with program | --wav file     another voice, or a recording
+           --scene name                    it has to fit this scene, not only the film
+           --as name                       another file than voice.wav in ads/$ad/assets
   save <take>                              keep the values of --take and --set as a new take
 
   --format all   every canvas the ad lists
@@ -43,7 +47,7 @@ priv fn ask(args: Vec<str>) -> Asked fails { Stop } {
         if x == "--set" {
             let .Some(cut) = (try v.find("=")).ok() else { fail Stop { detail: "--set wants name=value, got \"$v\"" } }
             a.sets.push(("${v[0..cut]}", unfold(v[(cut + 1)..])))
-        } else if x == "--take" { a.take = v } else if x == "--format" { a.format = v } else if x == "--crop" { a.crop = v } else if x == "--out" { a.out = v } else if x == "--at" {
+        } else if x == "--take" { a.take = v } else if x == "--format" { a.format = v } else if x == "--crop" { a.crop = v } else if a.voice.take(x, v)? {} else if x == "--out" { a.out = v } else if x == "--at" {
             a.at = (try std.num.parse_f32(v)).ok() ?? -1.0
             if !(a.at >= 0.0 && a.at < 100_000.0) { fail Stop { detail: "--at wants seconds from 0 on, got \"$v\"" } }
         } else { fail Stop { detail: "unknown option $x" } }
@@ -124,6 +128,7 @@ priv fn go<A: board.Art + std.Shareable>(art: A, ad: board.Ad, args: Vec<str>) -
         say("saved $path")
         return true
     }
+    if a.cmd == "voice" { return give_voice(art, ad, c, a.voice)? }
     if a.cmd == "check" { return judge(art, ad, c, stuff, a.json)? }
     let team = workers(stuff)?
     let shots = shapes(ad, a.format)?
@@ -301,7 +306,7 @@ priv fn judge<A: board.Art + std.Shareable>(art: A, ad: board.Ad, c: core.Contro
     let all: Vec<check.Finding> = []
     if ad.runs() is .Some(_) {
         let h = soundtrack(art, ad, c, false)?
-        all = check.listen(h.mix, h.master)
+        all = heard_of(ad, h, stuff)?
     }
     for j in jobs {
         for x in j.found { all.push(x.clone()) }

@@ -9,7 +9,8 @@ priv const RATE_F: f32 = 48000.0
 
 /// Left and right, equally long, around -1..1.
 /// `faults` says what could not be played as it was written; the mix passes it on to the checker.
-pub struct Clip { pub l: Vec<f32>, pub r: Vec<f32>, pub faults: Vec<str> = [] }
+/// `name` is what the ad calls the file it came from, if it came from one.
+pub struct Clip { pub l: Vec<f32>, pub r: Vec<f32>, pub faults: Vec<str> = [], pub name: str = "" }
 fn samples(seconds: f32) -> u64 { std.f32.round(std.num.max(0.0, seconds) * RATE_F).to_u64() }
 pub fn silence(seconds: f32) -> Clip { let n = samples(seconds); Clip { l: Vec.filled(n, 0.0f32), r: Vec.filled(n, 0.0f32) } }
 pub fn Clip.seconds(c: Clip) -> f32 { c.l.len().to_f32() / RATE_F }
@@ -38,13 +39,23 @@ pub fn Clip.lay(mut to: Clip, c: Clip, at: f32, gain: f32, pan: f32) {
         to.r[from + i] += c.r[i] * kr
     }
 }
+/// From the first moment that is loud enough to be someone speaking to the last; nothing for silence.
+pub fn Clip.heard(c: Clip) -> core.Span {
+    let (from, to): (u64, u64) = (c.l.len(), 0)
+    for i in 0..c.l.len() {
+        if std.num.max(std.f32.abs(c.l[i]), std.f32.abs(c.r[i])) < 0.004 { continue }
+        from = std.num.min(from, i)
+        to = i + 1
+    }
+    if to == 0 { core.span(0.0, 0.0) } else { core.span(from.to_f32() / RATE_F, to.to_f32() / RATE_F) }
+}
 /// The part from one second to another.
 pub fn Clip.part(c: Clip, from: f32, to: f32) -> Clip {
     let a = std.num.min(samples(from), c.l.len())
     let z = std.num.max(a, std.num.min(samples(to), c.l.len()))
     let faults = c.faults.clone()
     if std.f32.is_nan(from) || std.f32.is_nan(to) { faults.push("a part of a clip has no beginning or no end; is a scene misspelt in `reel.at`?") }
-    Clip { l: c.l.slice(a, z), r: c.r.slice(a, z), faults: move faults }
+    Clip { l: c.l.slice(a, z), r: c.r.slice(a, z), faults: move faults, name: c.name.clone() }
 }
 /// Softened over `rise` seconds at the start and `fall` at the end.
 pub fn Clip.fade(mut c: Clip, rise: f32, fall: f32) {

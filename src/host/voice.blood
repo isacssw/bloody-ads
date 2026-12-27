@@ -1,0 +1,282 @@
+/// Speech from a script: each line spoken once by a program outside, kept by what was asked for, and laid
+/// end to end in the ad's assets as one WAV with its times beside it. Films only ever read those two files, so
+/// nothing is spoken while one is drawn, checked or verified.
+namespace host
+
+/// What `voice` was asked for.
+struct Wanted { say: str = "", script: str = "", wav: str = "", with: str = "", name: str = "voice", voice: str = "", speed: f32 = 1.0, scene: str = "" }
+/// Whether `x` is an option of this command; it then holds `v`.
+fn Wanted.take(mut w: Wanted, x: str, v: str) -> bool fails { Stop } {
+    match x {
+        "--say" => w.say = v.clone()
+        "--script" => w.script = v.clone()
+        "--wav" => w.wav = v.clone()
+        "--with" => w.with = v.clone()
+        "--voice" => w.voice = v.clone()
+        "--scene" => w.scene = v.clone()
+        "--as" => {
+            if v == "" || !std.bytes.of_str(v).all({ c => (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' }) { fail Stop { detail: "--as wants small letters, figures, _ and -, not \"$v\"" } }
+            w.name = v.clone()
+        }
+        "--speed" => {
+            w.speed = (try std.num.parse_f32(v)).ok() ?? 0.0
+            if !(w.speed >= 0.5 && w.speed <= 2.0) { fail Stop { detail: "--speed wants 0.5 to 2, got \"$v\"" } }
+        }
+        _ => return false
+    }
+    true
+}
+
+/// One line as it was spoken, in seconds of its WAV. `words` has the second each word begins, or nothing.
+@derive(std.Json)
+struct Line { text: str, from: f64, to: f64, words: Vec<f64> }
+/// What lies beside a WAV that `voice` made, under the same name in `.json`.
+@derive(std.Json)
+struct Said {
+    /// How long the WAV is.
+    seconds: f64
+    /// `kokoro`, the program, or `recording`.
+    by: str
+    voice: str
+    speed: f64
+    /// The scene it has to fit, or empty.
+    scene: str
+    /// Where the words came from, and the hash of them; empty for `--say`.
+    script: str
+    script_hash: str
+    /// False when the lines were spread over a recording by their length, not measured.
+    measured: bool
+    lines: Vec<Line>
+}
+/// Each line stands until the next begins, but no longer than 0.6 s after it was said.
+fn Said.captions(s: Said) -> Vec<core.Caption> {
+    let out: Vec<core.Caption> = []
+    for i in 0..s.lines.len() {
+        let (from, to) = (s.lines[i].from.to_f32(), s.lines[i].to.to_f32())
+        let next: f32 = if i + 1 < s.lines.len() { s.lines[i + 1].from.to_f32() } else { to + 0.6 }
+        out.push(core.Caption { text: s.lines[i].text.clone(), from, to, words: [w.to_f32() for w in s.lines[i].words], hold: std.num.clamp(next - to, 0.0f32, 0.6f32) })
+    }
+    out
+}
+priv fn beside(wav: str) -> str {
+    let end = wav.len()
+    for i in 0..wav.len() { if wav.byte(i) == '.' { end = i } else if wav.byte(i) == '/' { end = wav.len() } }
+    "${wav[0..end]}.json"
+}
+fn said_beside(wav: str) -> Option<Said> needs { std.sys.Fs } fails { Stop } {
+    let path = beside(wav)
+    if !there(path) { return .None }
+    let text = text_of(path)?
+    .Some(try { std.json.decode<Said>(text)? } catch { std.json.Bad { .. } => fail Stop { detail: "$path is not what `voice` writes; run it again, or take the file away" } })
+}
+priv fn text_of(path: str) -> str needs { std.sys.Fs } fails { Stop } { (try std.text.from_utf8(read(path)?)).ok() ?? fail Stop { detail: "$path is not text" } }
+/// To the millisecond, so that the file can be read by people.
+priv fn milli(x: f32) -> f64 { std.f64.round(x.to_f64() * 1000.0) / 1000.0 }
+
+/// A line of a script and the seconds of silence before it: a breath, or more after an empty line.
+priv struct Breath { text: str, rest: f32 }
+fn breaths(script: str) -> Vec<Breath> {
+    let out: Vec<Breath> = []
+    let rest: f32 = 0.0
+    for l in script.replace("\r", "").replace("\t", " ").split("\n") {
+        let words = [w.clone() for w in l.split(" ") if !w.is_empty()]
+        if words.is_empty() { if !out.is_empty() { rest = 0.7 }; continue }
+        out.push(Breath { text: std.text.join(words, " "), rest })
+        rest = 0.25
+    }
+    out
+}
+
+/// A program that says one line: `<program> <text file> <wav to write> <voice> <speed>`. It may also write
+/// `<wav>.words`, the second each word begins, one to a line. `mark` changes when the program does.
+struct Speaker { program: str, first: Vec<str>, mark: str, name: str }
+priv const KOKORO: str = ".toolchain/kokoro/venv/bin/python"
+fn speaker(with: str) -> Speaker needs { std.sys.Fs } fails { Stop } {
+    if with == "" {
+        // The model and the packages are pinned in these, so they stand for its version.
+        let mark = ""
+        for f in ["kokoro.py", "requirements.txt", "setup"] { mark = "$mark${hash_of(read("scripts/voice/$f")?)}" }
+        return Speaker { program: KOKORO, first: ["scripts/voice/kokoro.py"], mark, name: "kokoro" }
+    }
+    if !there(with) { fail Stop { detail: "--with wants a program by its path from the repository's root; there is no $with" } }
+    Speaker { program: if with.contains("/") { with.clone() } else { "./$with" }, first: [], mark: hash_of(read(with)?), name: with.clone() }
+}
+
+/// One line as a WAV in `kept`, spoken only if the same was not asked for before.
+fn say_once(s: Speaker, text: str, voice: str, speed: f32, kept: str) -> (str, bool) needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let key = hash_of(std.bytes.of_str("1\n${s.mark}\n$voice\n$speed\n$text"))
+    let path = "$kept/${key[0..32]}.wav"
+    if there(path) { return (path, false) }
+    if s.name == "kokoro" && !there(s.program) { fail Stop { detail: "Kokoro is not here; `./bloody-ads voice --setup` brings it (about 200 MB of downloads), or use --with program or --wav file" } }
+    make_dir(kept)?
+    let asked = "$kept/${key[0..32]}.txt"
+    let part = "$kept/${key[0..32]}.part.wav"
+    write(asked, std.bytes.of_str("$text\n"))?
+    for old in [part.clone(), "$part.words"] { if there(old) { let _ = try std.sys.Fs.remove(old) } }
+    let c = std.sys.command(s.program)
+    for a in s.first { c.args.push(a.clone()) }
+    for a in [asked, part.clone(), voice.clone(), "$speed"] { c.args.push(a.clone()) }
+    c.stderr = .Inherit
+    c.timeout_ns = 300_000_000_000
+    try { let _ = std.sys.Process.run(c)? } catch {
+        std.sys.IoError { kind, .. } => fail Stop { detail: "${s.name}: ${kind.message()}" }
+        std.sys.Nonzero { .. } => fail Stop { detail: "${s.name} could not say \"$text\"; its message is above" }
+    }
+    if !there(part) { fail Stop { detail: "${s.name} ended well but wrote no WAV for \"$text\"; it is called with <text file> <wav to write> <voice> <speed>" } }
+    // The WAV last: once it is there, so is all that belongs to it.
+    if there("$part.words") { rename("$part.words", "$path.words")? }
+    rename(part, path)?
+    (path, true)
+}
+/// The seconds in `path.words`, if there is one for every word.
+priv fn word_times(path: str, text: str) -> Vec<f32> needs { std.sys.Fs } fails { Stop } {
+    if !there("$path.words") { return [] }
+    let out: Vec<f32> = []
+    for l in text_of("$path.words")?.lines() { if l.trim() != "" { out.push((try std.num.parse_f32(l.trim())).ok() ?? fail Stop { detail: "$path.words has \"$l\" where a second belongs" }) } }
+    if out.len() == core.words_in(text) { out } else { [] }
+}
+/// All lines spoken and laid end to end, and how many of them were new.
+fn spoken_by(s: Speaker, script: [Breath], voice: str, speed: f32, kept: str) -> (sound.Clip, Vec<Line>, u64) needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let parts: Vec<sound.Clip> = []
+    let starts: Vec<f32> = []
+    let lines: Vec<Line> = []
+    let (at, fresh): (f32, u64) = (0.0, 0)
+    for b in script {
+        let (path, new) = say_once(s, b.text, voice, speed, kept)?
+        if new { fresh += 1 }
+        let raw = clip_of(path)?
+        let h = raw.heard()
+        if h.length() <= 0.0 { fail Stop { detail: "${s.name} gave silence for \"${b.text}\"" } }
+        // Only what is heard and a little around it, so that the rests are ours whoever speaks.
+        let from = std.num.max(0.0f32, h.from - 0.02)
+        let c = raw.part(from, h.to + 0.08)
+        c.fade(0.005, 0.03)
+        at += b.rest
+        let off = at - from
+        lines.push(Line { text: b.text.clone(), from: milli(h.from + off), to: milli(h.to + off), words: [milli(std.num.clamp(w, h.from, h.to) + off) for w in word_times(path, b.text)?] })
+        starts.push(at)
+        at += c.seconds()
+        parts.push(move c)
+    }
+    let all = sound.silence(at)
+    for i in 0..parts.len() { all.lay(parts[i], starts[i], 0.0, 0.0) }
+    (move all, move lines, fresh)
+}
+/// Lines spread over a recording by their length, for want of better.
+fn spread(c: sound.Clip, script: [Breath]) -> Vec<Line> {
+    let h = c.heard()
+    let all: f32 = 0.0
+    for b in script { all += (b.text.len() + 2).to_f32() }
+    let out: Vec<Line> = []
+    let run: f32 = 0.0
+    for b in script {
+        let next = run + (b.text.len() + 2).to_f32()
+        out.push(Line { text: b.text.clone(), from: milli(core.mix(h.from, h.to, run / all)), to: milli(core.mix(h.from, h.to, next / all)), words: [] })
+        run = next
+    }
+    out
+}
+
+/// Makes `<name>.wav` and `<name>.json` in `home/assets`, from the script in `home` if no words were given.
+fn make_voice(w: Wanted, home: str, kept: str) -> (Said, u64) needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    if w.say != "" && w.script != "" { fail Stop { detail: "--say or --script, not both" } }
+    if w.wav != "" && (w.with != "" || w.voice != "" || w.speed != 1.0) { fail Stop { detail: "--wav is a voice already; --with, --voice and --speed are for making one" } }
+    let path = if w.script == "" { "$home/${w.name}.txt" } else { w.script.clone() }
+    let from_file = w.say == "" && (w.script != "" || w.wav == "" || there(path))
+    if from_file && !there(path) { fail Stop { detail: "there is no $path; write in it what is to be said, a caption to a line, or use --say \"...\"" } }
+    let text = if from_file { text_of(path)? } else { unfold(w.say) }
+    let script = breaths(text)
+    if script.is_empty() && w.wav == "" { fail Stop { detail: "$path has no words in it" } }
+    let to = "$home/assets/${w.name}.wav"
+    // A recording that somebody put there is not ours to replace.
+    if there(to) && !there(beside(to)) && w.wav != to { fail Stop { detail: "$to is there and was not made by `voice`; choose another name with --as, or move it away" } }
+    let said = Said { seconds: 0.0, by: "recording", voice: "", speed: 1.0, scene: w.scene.clone(), script: if from_file { path.clone() } else { "" }, script_hash: if from_file { hash_of(std.bytes.of_str(text)) } else { "" }, measured: false, lines: [] }
+    let fresh: u64 = 0
+    let clip = sound.silence(0.0)
+    if w.wav != "" {
+        clip = clip_of(w.wav)?
+        if clip.is_silent() { fail Stop { detail: "${w.wav} is silent" } }
+        said.lines = spread(clip, script)
+    } else {
+        let s = speaker(w.with)?
+        // Said here, so that the default is part of what is kept and written down.
+        let voice = if w.voice == "" && w.with == "" { "af_heart" } else { w.voice.clone() }
+        let (c, lines, n) = spoken_by(s, script, voice, w.speed, kept)?
+        clip = move c
+        said.lines = move lines
+        fresh = n
+        said.by = s.name.clone()
+        said.voice = move voice
+        said.speed = milli(w.speed)
+        said.measured = true
+    }
+    said.seconds = milli(clip.seconds())
+    let json = try { std.json.format_pretty(std.json.encode(said))? } catch { std.json.Bad { .. } => fail Stop { detail: "the times could not be written down" } }
+    make_dir("$home/assets")?
+    if w.wav != to { write(to, clip.to_wav())? }
+    write(beside(to), std.bytes.of_str("$json\n"))?
+    (move said, fresh)
+}
+
+/// What no longer agrees with a voice, or nothing.
+fn stale(s: Said, seconds: f32) -> str needs { std.sys.Fs } fails { Stop } {
+    if std.f32.abs(s.seconds.to_f32() - seconds) > 0.01 { return "its times are of another recording" }
+    if s.script != "" && there(s.script) && hash_of(read(s.script)?) != s.script_hash { return "${s.script} has changed since" }
+    ""
+}
+/// All there is to say about a soundtrack.
+fn heard_of(ad: board.Ad, h: Heard, stuff: Stuff) -> Vec<check.Finding> needs { std.sys.Fs } fails { Stop } {
+    let voices: Vec<check.Voice> = []
+    for (name, said) in stuff.said {
+        let .Some(s) = said else { continue }
+        voices.push(check.Voice { name: name.clone(), scene: s.scene.clone(), stale: stale(s, h.mix.length_of(name))? })
+    }
+    let all = check.listen(h.mix, h.master)
+    let reel: Option<core.Reel> = if ad.film is .Some(f) { .Some(f.reel.clone()) } else { .None }
+    for x in check.spoken(h.mix, reel, voices) { all.push(x.clone()) }
+    all
+}
+
+/// How long it may be: its scene, or the film.
+fn room_for(ad: board.Ad, scene: str) -> f32 fails { Stop } {
+    let .Some(m) = ad.runs() else { fail Stop { detail: "this ad does not move, so nobody can be heard in it" } }
+    if scene == "" { return m.seconds }
+    let .Some(f) = ad.film else { fail Stop { detail: "this ad has no scenes, so leave --scene out" } }
+    for s in f.reel.scenes { if s.name == scene { return s.to - s.from } }
+    fail Stop { detail: "no scene \"$scene\"; there are ${std.text.join([s.name.clone() for s in f.reel.scenes], ", ")}" }
+}
+priv fn hundredth(x: f32) -> str { "${std.f32.round(x * 100.0) / 100.0}" }
+/// The command: makes the voice, then says whether it fits.
+fn give_voice<A: board.Art>(art: A, ad: board.Ad, c: core.Controls, w: Wanted) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    let room = room_for(ad, w.scene)?
+    let home = "ads/${ad.name}"
+    let (said, fresh) = make_voice(w, home, "build/voice")?
+    let file = "${w.name}.wav"
+    let long = said.seconds.to_f32()
+    let how = if w.wav != "" { "from ${w.wav}" } else { "${said.by}${if said.voice == "" { "" } else { " ${said.voice}" }}, $fresh of ${said.lines.len()} lines new" }
+    say("$home/assets/$file  ${hundredth(long)} s  $how")
+    say("$home/assets/${beside(file)}  ${if said.measured { "times measured" } else { "times guessed from the length of each line" }}")
+    for l in said.lines { say("    ${hundredth(l.from.to_f32())} to ${hundredth(l.to.to_f32())}  ${l.text}") }
+    let where = if w.scene == "" { "the film" } else { "the scene \"${w.scene}\"" }
+    if long > room {
+        let faster = std.f32.ceil(w.speed * long / room * 20.0) / 20.0
+        let hurry = if w.wav == "" && faster <= 1.3 { ", use --speed $faster" } else { "" }
+        say("voice  ${hundredth(long)} s do not fit $where, which has ${hundredth(room)} s. Say less$hurry, or make it longer.")
+        return false
+    }
+    let lay = "if m.file(\"${w.name}\") is .Some(v) { m.speak(v, ${if w.scene == "" { "0.6" } else { "reel().at(\"${w.scene}\") + 0.3" }}, 0.0) }"
+    let listed = ad.sounds.find_index({ s => s.file == file })
+    let .Some(i) = listed else {
+        say("it fits $where (${hundredth(room)} s). To hear it, list it in `about()`:\n    sounds: [board.SoundFile { name: \"${w.name}\", file: \"$file\", optional: true }]\nand lay it in `score`:\n    $lay")
+        return true
+    }
+    let h = soundtrack(art, ad, c, false)?
+    let name = ad.sounds[i].name.clone()
+    let laid = [x.clone() for x in h.mix.cues if x.name == name]
+    if laid.is_empty() { say("the ad lists \"$name\" but `score` never lays it: $lay"); return true }
+    let bad = [x.clone() for x in heard_of(ad, h, gather(ad)?)? if x.rule == "voice" || x.rule == "sound"]
+    for x in bad { say("${x.rule}  ${x.on}\n    ${if x.measured == "" { "" } else { "${x.measured}; asked: ${x.limit}. " }}${x.fix}") }
+    if !bad.is_empty() { return false }
+    for x in laid { say("ok: heard from ${hundredth(x.from)} to ${hundredth(x.to)} s, within $where") }
+    true
+}
