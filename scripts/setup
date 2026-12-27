@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Puts the pinned Blood compiler in .toolchain/ and fetches the two packages in package.lock. Blood keeps those, and
+# what it has compiled, in its own cache (~/.cache/blood). No other Blood on this machine is touched.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+read -r VERSION COMMIT REPO < scripts/BLOOD_SHA
+case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64) HOST=macos-arm64 SUM=f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355 ;;
+    Linux-x86_64) HOST=linux-x86_64 SUM=22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a ;;
+    Linux-aarch64) HOST=linux-arm64 SUM=d91624e00ac7560d213b17b6e0e44bd147710971a15a4fbd6985bf6efb506d7e ;;
+    *) echo "setup: no Blood $VERSION for $(uname -sm)" >&2; exit 2 ;;
+esac
+DIR=".toolchain/blood-$VERSION-${COMMIT:0:9}"
+[[ ! -x "$DIR/bin/blood" ]] || { echo "Blood $VERSION is here: $DIR"; "$DIR/bin/blood" pkg fetch; exit 0; }
+rm -rf "$DIR"
+mkdir -p "$DIR/bin"
+FILE=".toolchain/blood-$VERSION-$HOST.tar.gz"
+curl -fL --retry 3 -o "$FILE" "https://github.com/$REPO/releases/download/v$VERSION/blood-$VERSION-$HOST.tar.gz"
+echo "$SUM  $FILE" | shasum -a 256 -c - || { echo "setup: $FILE is not the file that was pinned" >&2; exit 1; }
+# The archive has `blood` and its std-store at its root; they have to stay side by side.
+tar -xzf "$FILE" -C "$DIR/bin"
+rm -f "$FILE"
+"$DIR/bin/blood" --version
+"$DIR/bin/blood" pkg fetch
+command -v ffmpeg >/dev/null || echo "ffmpeg is not here; film needs it (brew install ffmpeg)"

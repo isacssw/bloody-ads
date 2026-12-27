@@ -1,0 +1,7 @@
+/// A poster for a sleeper train: one window, with the evening at one end of it and the morning at the other.
+Package {
+    name: "night_train"
+    entry: "night_train.main"
+    caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Scheduler]
+    deps: [Dep { name: "core" }, Dep { name: "sound" }, Dep { name: "board" }, Dep { name: "host", caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Scheduler] }]
+}

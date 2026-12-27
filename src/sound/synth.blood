@@ -1,0 +1,153 @@
+/// Small sounds, each made once and laid on the mix wherever the picture needs it. All of them are
+/// written so that their first sample is the moment they are heard: lay a click on the second of the
+/// press. `riser` is the exception and says so.
+namespace sound
+
+priv const TAU: f32 = 6.283_185_5
+/// Noise from a fixed seed.
+struct Hiss { s: u32 }
+fn hiss(seed: u32) -> Hiss { Hiss { s: if seed == 0 { 1 } else { seed } } }
+@overflow(wrap)
+fn Hiss.next(mut h: Hiss) -> f32 {
+    h.s = h.s ^ (h.s << 13)
+    h.s = h.s ^ (h.s >> 17)
+    h.s = h.s ^ (h.s << 5)
+    (h.s >> 8).to_f32() / 8_388_608.0 - 1.0
+}
+/// A filter whose corner may move: low, band and high at once.
+struct Sieve { low: f32, band: f32 }
+fn Sieve.pass(mut s: Sieve, x: f32, hz: f32, q: f32) -> (f32, f32, f32) {
+    let g = std.f32.tan(3.141_592_7 * std.num.min(hz, 20000.0) / 48000.0)
+    let k = 1.0 / q
+    let a = 1.0 / (1.0 + g * (g + k))
+    let v1 = a * (s.band + g * (x - s.low))
+    let v2 = s.low + g * v1
+    s.band = 2.0 * v1 - s.band
+    s.low = 2.0 * v2 - s.low
+    (v2, v1, x - k * v1 - v2)
+}
+fn sieve() -> Sieve { Sieve { low: 0.0, band: 0.0 } }
+
+/// Fills both sides with `f(second, sample)`.
+fn mono(seconds: f32, f: (f32) -> f32) -> Clip {
+    let n = samples(seconds)
+    let l: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n { l.push(f(i.to_f32() / RATE_F)) }
+    let r = l.clone()
+    let c = Clip { l: move l, r: move r }
+    c.fade(0.0, 0.004)
+    c
+}
+priv fn dies(t: f32, half: f32) -> f32 { std.f32.exp(-0.693_147_2 * t / half) }
+/// Up over `a` seconds without a click.
+priv fn on(t: f32, a: f32) -> f32 { if t >= a { 1.0 } else { t / a } }
+
+/// A dry, small click: a button, a switch.
+pub fn click() -> Clip {
+    let (h, s) = (hiss(11), sieve())
+    mono(0.06) { t => let (_, b, _) = s.pass(h.next(), 2600.0, 1.4); on(t, 0.000_3) * (b * dies(t, 0.003) * 0.9 + std.f32.sin(TAU * 1450.0 * t) * dies(t, 0.006) * 0.35) }
+}
+/// A round little tone going up: something appears.
+pub fn pop() -> Clip { mono(0.14) { t => std.f32.sin(TAU * (420.0 * t + 1100.0 * t * t)) * dies(t, 0.022) * on(t, 0.002) * 0.7 } }
+/// A clear tick with a pitch of its own.
+pub fn tick(hz: f32) -> Clip { mono(0.35) { t => (std.f32.sin(TAU * hz * t) * dies(t, 0.035) + std.f32.sin(TAU * hz * 2.76 * t) * dies(t, 0.012) * 0.35) * on(t, 0.000_8) * 0.6 } }
+/// One key of a keyboard; every seed sounds a little different.
+pub fn key_press(seed: u32) -> Clip {
+    let (h, s) = (hiss(seed + 31), sieve())
+    let hz = 1500.0 + core.dice(seed) * 1100.0
+    mono(0.05) { t => let (_, b, _) = s.pass(h.next(), hz, 1.1); b * (dies(t, 0.003) + 0.35 * dies(std.f32.abs(t - 0.018), 0.002)) * on(t, 0.000_3) * 0.7 }
+}
+/// Air moving past, loudest in the middle of its `seconds`.
+pub fn whoosh(seconds: f32) -> Clip {
+    let (h, g, s, u) = (hiss(71), hiss(1203), sieve(), sieve())
+    let c = silence(seconds)
+    for i in 0..c.l.len() {
+        let k = i.to_f32() / c.l.len().to_f32()
+        let swell = std.f32.sin(3.141_592_7 * k)
+        let hz = 280.0 + 2300.0 * swell * swell
+        let (_, a, _) = s.pass(h.next(), hz, 0.9)
+        let (_, b, _) = u.pass(g.next(), hz * 1.13, 0.9)
+        let v = swell * swell * swell * 0.55
+        // It passes from left to right.
+        c.l[i] = a * v * (1.15 - 0.5 * k)
+        c.r[i] = b * v * (0.65 + 0.5 * k)
+    }
+    c
+}
+/// A low hit with a body: a title lands, a thing is set down.
+pub fn impact() -> Clip {
+    let (h, s) = (hiss(5), sieve())
+    mono(1.2) { t =>
+        let (low, _, _) = s.pass(h.next(), 900.0, 0.8)
+        // The pitch falls from 130 Hz to 44.
+        let turns = 44.0 * t + 86.0 * 0.045 * (1.0 - std.f32.exp(- t / 0.045))
+        std.f32.sin(TAU * turns) * dies(t, 0.16) * on(t, 0.001) * 0.95 + low * dies(t, 0.018) * 0.5
+    }
+}
+/// Tension that builds for `seconds` and stops dead: lay it `seconds` before what it leads to.
+pub fn riser(seconds: f32) -> Clip {
+    let (h, s) = (hiss(901), sieve())
+    mono(seconds) { t =>
+        let k = t / seconds
+        let (_, b, _) = s.pass(h.next(), 300.0 + 4200.0 * k * k, 1.6)
+        (b * 0.5 + std.f32.sin(TAU * (110.0 * t + 110.0 * t * k)) * 0.16) * k * k * 0.8
+    }
+}
+/// Bells, one after another, `each` seconds apart: something went well.
+pub fn chime(hz: [f32], each: f32) -> Clip {
+    let c = silence(each * hz.len().to_f32() + 1.6)
+    for i in 0..hz.len() {
+        let f = hz[i]
+        let one = mono(1.6) { t => (std.f32.sin(TAU * f * t) * dies(t, 0.24) + std.f32.sin(TAU * f * 2.0 * t) * dies(t, 0.12) * 0.32 + std.f32.sin(TAU * f * 3.01 * t) * dies(t, 0.05) * 0.18) * on(t, 0.002) * 0.4 }
+        c.lay(one, each * i.to_f32(), 0.0, if i % 2 == 0 { -0.2 } else { 0.2 })
+    }
+    c
+}
+/// Two low, close tones that ask for attention without shouting: something is wrong.
+pub fn alarm() -> Clip {
+    mono(0.5) { t => let f: f32 = if t < 0.18 { 587.33 } else { 440.0 }; let u = if t < 0.18 { t } else { t - 0.18 }; (std.f32.sin(TAU * f * u) + 0.25 * std.f32.sin(TAU * f * 2.0 * u)) * dies(u, 0.07) * on(u, 0.003) * 0.5 }
+}
+
+/// The clip in a room: `amount` 0.1 is a hint, 0.4 a hall that takes `seconds` to go quiet.
+pub fn Clip.room(c: Clip, amount: f32, seconds: f32) -> Clip {
+    let n = c.l.len() + samples(seconds)
+    let out = Clip { l: Vec.filled(n, 0.0f32), r: Vec.filled(n, 0.0f32) }
+    let lengths: [u64; 4] = [1693, 2011, 2377, 2791]
+    for side in 0..2u64 {
+        let wet: Vec<f32> = Vec.filled(n, 0.0f32)
+        for d in lengths {
+            // Each echo path is a little longer on the right, which is what makes it wide.
+            let gap = d + side * 37
+            let ring: Vec<f32> = Vec.filled(gap, 0.0f32)
+            let back = std.f32.pow(0.001, gap.to_f32() / RATE_F / std.num.max(0.05, seconds))
+            let damp: f32 = 0.0
+            let at: u64 = 0
+            for i in 0..n {
+                let x: f32 = if i < c.l.len() { if side == 0 { c.l[i] } else { c.r[i] } } else { 0.0 }
+                let y = ring[at]
+                damp = y * 0.65 + damp * 0.35
+                ring[at] = x + damp * back
+                wet[i] += y * 0.25
+                at += 1
+                if at == gap { at = 0 }
+            }
+        }
+        for d in [241u64, 83u64] {
+            let ring: Vec<f32> = Vec.filled(d, 0.0f32)
+            let at: u64 = 0
+            for i in 0..n {
+                let y = ring[at]
+                let v = wet[i] + y * 0.6
+                ring[at] = v
+                wet[i] = y - v * 0.6
+                at += 1
+                if at == d { at = 0 }
+            }
+        }
+        for i in 0..n {
+            let dry: f32 = if i < c.l.len() { if side == 0 { c.l[i] } else { c.r[i] } } else { 0.0 }
+            if side == 0 { out.l[i] = dry + wet[i] * amount } else { out.r[i] = dry + wet[i] * amount }
+        }
+    }
+    out
+}

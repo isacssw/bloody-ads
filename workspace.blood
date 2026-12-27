@@ -1,0 +1,5 @@
+/// bloody-ads: ads as code, drawn on the CPU. The compiler is pinned here and in scripts/BLOOD_SHA.
+Workspace {
+    toolchain: "0.0.23"
+    members: ["vendor/*", "src/*", "ads/*"]
+}

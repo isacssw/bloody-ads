@@ -1,0 +1,7 @@
+/// NAME: say here what it is for.
+Package {
+    name: "NAME"
+    entry: "NAME.main"
+    caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Scheduler]
+    deps: [Dep { name: "core" }, Dep { name: "sound" }, Dep { name: "board" }, Dep { name: "host", caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Scheduler] }]
+}

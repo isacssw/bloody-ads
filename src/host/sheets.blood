@@ -1,0 +1,138 @@
+/// Pictures for judging: every canvas together, the ad as a phone shows it, and a film at a glance.
+namespace host
+
+priv const PAPER: u32 = 0xdedfdc
+priv const NOTE: u32 = 0x55585a
+
+priv fn bare(name: str, w: f32, h: f32) -> core.Format {
+    core.Format { name: name.clone(), w: w.to_u32(), h: h.to_u32(), shape: .Wide, safe: core.Margins { top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 } }
+}
+priv fn sheet_kit() -> board.Kit needs { std.sys.Fs } fails { Stop } {
+    let k = board.Kit.new()
+    let face = read("brands/faces/GeistMono.ttf")?
+    try { k.add_face("note", move face)? } catch { board.Error { detail } => fail Stop { detail } }
+    k
+}
+priv fn note(mut b: board.Board, text: str, size: f32, x: f32, y: f32, c: board.Color) {
+    let s = b.set(board.Type { face: "note", wght: 500.0 }, text, size, core.rect(x, y, 4000.0, 100.0))
+    b.ink(.Detail, s, c)
+}
+priv struct Pinned { photo: board.Photo, note: str }
+
+/// Every shot at one scale, side by side, with a line under each.
+fn contact(shots: Vec<(str, board.Shot)>, k: f32) -> board.Shot needs { std.sys.Fs } fails { Stop } {
+    let kit = sheet_kit()?
+    let gap: f32 = 56.0
+    let pins: Vec<Pinned> = []
+    let w = gap
+    let h: f32 = 0.0
+    for (name, s) in shots {
+        pins.push(Pinned { photo: kit.keep_pixels(s.w, s.h, s.rgba), note: "$name  ${s.w}x${s.h}" })
+        w += s.w.to_f32() * k + gap
+        h = std.num.max(h, s.h.to_f32() * k)
+    }
+    let b = board.Board.new(bare("contact", w, h + gap * 2.6), 0.0, core.Controls.new(), false, move kit)
+    b.fill(b.frame, 0.0, board.hex(PAPER))
+    let x = gap
+    for p in pins {
+        b.lay_photo(p.photo, core.rect(x, gap, p.photo.w * k, p.photo.h * k))
+        note(mut b, p.note, 22.0, x, gap + p.photo.h * k + 26.0, board.hex(NOTE))
+        x += p.photo.w * k + gap
+    }
+    let back = board.Kit.new()
+    b.finish(mut back)
+}
+/// Frames of a film in rows of `across`.
+fn strip(shots: Vec<(str, board.Shot)>, across: u64, wide: f32) -> board.Shot needs { std.sys.Fs } fails { Stop } {
+    let kit = sheet_kit()?
+    let gap: f32 = 28.0
+    let pins: Vec<Pinned> = []
+    let tall: f32 = 0.0
+    for (name, s) in shots {
+        pins.push(Pinned { photo: kit.keep_pixels(s.w, s.h, s.rgba), note: name.clone() })
+        tall = wide * s.h.to_f32() / s.w.to_f32()
+    }
+    let rows = (pins.len() + across - 1) / across
+    let b = board.Board.new(bare("strip", gap + across.to_f32() * (wide + gap), gap + rows.to_f32() * (tall + 48.0 + gap)), 0.0, core.Controls.new(), false, move kit)
+    b.fill(b.frame, 0.0, board.hex(PAPER))
+    for i in 0..pins.len() {
+        let x = gap + (i % across).to_f32() * (wide + gap)
+        let y = gap + (i / across).to_f32() * (tall + 48.0 + gap)
+        b.lay_photo(pins[i].photo, core.rect(x, y, wide, tall))
+        note(mut b, pins[i].note, 20.0, x, y + tall + 16.0, board.hex(NOTE))
+    }
+    let back = board.Kit.new()
+    b.finish(mut back)
+}
+
+/// Each shot as a phone 390 points wide shows it, at `k` pixels a point. `ui` adds what a platform puts
+/// around it or over it, drawn as grey shapes that belong to no platform.
+fn feed(shots: Vec<(core.Format, board.Shot)>, ui: bool, k: f32) -> board.Shot needs { std.sys.Fs } fails { Stop } {
+    let kit = sheet_kit()?
+    let pins: Vec<(core.Format, board.Photo)> = []
+    for (f, s) in shots { pins.push((f.clone(), kit.keep_pixels(s.w, s.h, s.rgba))) }
+    let (w, h) = (390.0f32, 844.0f32)
+    let gap: f32 = 28.0
+    let b = board.Board.new(bare("feed", (gap + pins.len().to_f32() * (w + gap)) * k, (h + gap * 2.0) * k), 0.0, core.Controls.new(), false, move kit)
+    b.fill(b.frame, 0.0, board.hex(PAPER))
+    b.group(board.Pose { scale: k }) { mut b =>
+        for i in 0..pins.len() {
+            let (f, p) = pins[i].clone()
+            let screen = core.rect(gap + i.to_f32() * (w + gap), gap, w, h)
+            b.within(screen, 26.0) { mut b => if f.shape == .Tall { reel(mut b, screen, f, p, ui) } else { post(mut b, screen, p, ui) } }
+        }
+    }
+    let back = board.Kit.new()
+    b.finish(mut back)
+}
+priv fn bar(mut b: board.Board, x: f32, y: f32, w: f32, h: f32, c: board.Color) { b.fill(core.rect(x, y, w, h), h * 0.5, c) }
+priv fn reel(mut b: board.Board, s: core.Rect, f: core.Format, p: board.Photo, ui: bool) {
+    b.fill(s, 0.0, board.hex(0x000000))
+    let at = core.rect(s.l, s.t + 48.0, s.w(), s.w() * p.h / p.w)
+    b.lay_photo(p, at)
+    if !ui { return }
+    let one = s.w() / p.w
+    let on = board.hex(0xffffff)
+    let under = board.hex(0x000000).fade(0.28)
+    // Tabs at the top, buttons at the right, the caption and the platform's own button at the bottom.
+    for i in 0..3u32 { bar(mut b, at.cx() - 102.0 + i.to_f32() * 72.0, at.t + 26.0, 56.0, 9.0, on.fade(if i == 1 { 0.95 } else { 0.55 })) }
+    let right = at.r - f.safe.right * one * 0.5 + 6.0
+    for i in 0..4u32 {
+        let y = at.b - 262.0 + i.to_f32() * 52.0
+        b.disc(right, y, 17.0, under)
+        b.disc(right, y, 11.0, on.fade(0.9))
+    }
+    let left = at.l + 16.0
+    b.disc(left + 15.0, at.b - 132.0, 15.0, on.fade(0.92))
+    bar(mut b, left + 40.0, at.b - 137.0, 104.0, 10.0, on.fade(0.92))
+    bar(mut b, left, at.b - 104.0, 250.0, 8.0, on.fade(0.75))
+    bar(mut b, left, at.b - 88.0, 188.0, 8.0, on.fade(0.75))
+    b.fill(core.rect(left, at.b - 62.0, at.w() - 88.0, 40.0), 9.0, on.fade(0.95))
+    bar(mut b, left + 112.0, at.b - 46.0, 78.0, 9.0, board.hex(0x222222))
+    for i in 0..5u32 { bar(mut b, s.l + 38.0 + i.to_f32() * 74.0, s.b - 62.0, 18.0, 18.0, on.fade(0.7)) }
+}
+priv fn post(mut b: board.Board, s: core.Rect, p: board.Photo, ui: bool) {
+    b.fill(s, 0.0, board.hex(0xffffff))
+    let tall = s.w() * p.h / p.w
+    let at = core.rect(s.l, s.t + 116.0, s.w(), tall)
+    b.lay_photo(p, at)
+    if !ui { return }
+    let (dark, mid, pale) = (board.hex(0x2b2d2f), board.hex(0xb9bcbf), board.hex(0xdcdee0))
+    bar(mut b, s.l + 16.0, s.t + 30.0, 92.0, 13.0, dark)
+    bar(mut b, s.r - 40.0, s.t + 26.0, 22.0, 22.0, pale)
+    b.disc(s.l + 33.0, s.t + 87.0, 17.0, pale)
+    bar(mut b, s.l + 60.0, s.t + 77.0, 98.0, 9.0, dark)
+    bar(mut b, s.l + 60.0, s.t + 92.0, 62.0, 7.0, mid)
+    b.fill(core.rect(s.l, at.b, s.w(), 46.0), 0.0, board.hex(0xf0f1f2))
+    bar(mut b, s.l + 16.0, at.b + 18.0, 90.0, 10.0, dark)
+    bar(mut b, s.r - 34.0, at.b + 18.0, 18.0, 10.0, mid)
+    for i in 0..3u32 { b.disc(s.l + 28.0 + i.to_f32() * 38.0, at.b + 74.0, 10.0, pale) }
+    bar(mut b, s.l + 16.0, at.b + 104.0, 120.0, 9.0, dark)
+    bar(mut b, s.l + 16.0, at.b + 122.0, 320.0, 8.0, mid)
+    bar(mut b, s.l + 16.0, at.b + 138.0, 236.0, 8.0, mid)
+    b.fill(core.rect(s.l, at.b + 172.0, s.w(), 8.0), 0.0, board.hex(0xe6e8ea))
+    b.disc(s.l + 33.0, at.b + 213.0, 17.0, pale)
+    bar(mut b, s.l + 60.0, at.b + 203.0, 112.0, 9.0, dark)
+    bar(mut b, s.l + 60.0, at.b + 218.0, 70.0, 7.0, mid)
+    b.fill(core.rect(s.l, at.b + 246.0, s.w(), 400.0), 0.0, pale)
+}

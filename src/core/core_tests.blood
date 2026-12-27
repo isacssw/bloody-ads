@@ -1,0 +1,104 @@
+namespace core
+
+test "a cut gives what was taken and what is left" {
+    let (a, b) = rect(10.0, 0.0, 100.0, 50.0).cut_left(30.0)
+    assert a == rect(10.0, 0.0, 30.0, 50.0)
+    assert b == rect(40.0, 0.0, 70.0, 50.0)
+}
+test "an anchor places a box by the room that is over" {
+    assert rect(0.0, 0.0, 100.0, 100.0).anchor(20.0, 40.0, 1.0, 0.5) == rect(80.0, 30.0, 20.0, 40.0)
+}
+test "every ease starts at 0 and lands on 1" {
+    let all: Vec<Ease> = [.Linear, .In, .Out, .InOut, .Expo, .Back]
+    for e in all {
+        assert std.f32.abs(e.bend(0.0)) < 0.001
+        assert std.f32.abs(e.bend(1.0) - 1.0) < 0.001
+        assert std.f32.abs(e.bend(7.0) - 1.0) < 0.001
+    }
+}
+test "a spring settles" {
+    assert spring(0.0, 2.0, 0.6) == 0.0
+    assert std.f32.abs(spring(4.0, 2.0, 0.6) - 1.0) < 0.001
+}
+test "the tall safe zone is the strictest edge of every placement" {
+    let m = strictest()
+    assert m.top == 288.0 && m.right == 192.0 && m.bottom == 672.0 && m.left == 120.0
+}
+test "wide follows square unless it is told" {
+    let p = Per { tall: 1.0, portrait: 2.0, square: 3.0 }
+    assert p.of(.Wide) == 3.0 && p.of(.Link) == 3.0
+    assert Per { wide: 4.0, ..p }.of(.Link) == 4.0
+}
+priv fn sample() -> Controls {
+    let c = Controls.new()
+    c.text("headline", "Two words", 3, "")
+    c.number("size", 4.0, 1.0, 5.0, "")
+    c.color("ground", "#ffcc00", "")
+    c.choice("mood", "calm", ["calm", "loud"], "")
+    c
+}
+priv fn refused(name: str, value: str) -> bool {
+    let c = sample()
+    try { c.set(name, value)?; false } catch { Refused { .. } => true }
+}
+test "a control takes what is in bounds and refuses the rest" {
+    assert sample().faults.is_empty()
+    assert !refused("headline", "three words now")
+    assert refused("headline", "four words are more")
+    assert refused("headline", "  ")
+    assert !refused("size", "5")
+    assert refused("size", "5.1") && refused("size", "NaN") && refused("size", "big")
+    assert !refused("ground", "#1C1e1c") && refused("ground", "red") && refused("ground", "#12345g")
+    assert !refused("mood", "loud") && refused("mood", "angry")
+    assert refused("nothing", "1")
+}
+test "a control that starts out of bounds is a fault" {
+    let c = Controls.new()
+    c.text("h", "one two three", 2, "")
+    assert c.faults.len() == 1
+}
+priv fn reel() -> Reel {
+    let r = Reel.new()
+    r.cut("one", .Hook, 3.0)
+    r.join("two", .Body, 4.0, .Dissolve, 0.5)
+    r.join("three", .Cta, 5.0, .Push { x: -1.0, y: 0.0 }, 1.0)
+    r
+}
+test "a reel lays its scenes end to end" {
+    let r = reel()
+    assert r.seconds() == 12.0
+    assert r.index(0.0) == 0 && r.index(2.99) == 0 && r.index(3.0) == 1 && r.index(50.0) == 2
+    assert r.at("three") == 7.0 && std.f32.is_nan(r.at("nobody"))
+    assert r.act(.Hook) == span(0.0, 3.0) && r.act(.Cta) == span(7.0, 12.0)
+}
+test "the scene before keeps its own clock while it leaves" {
+    let r = reel()
+    let (old, new) = (r.now(1, 7.5), r.now(2, 7.5))
+    assert old.t == 4.5 && old.leave == 0.5 && old.enter == 1.0
+    assert new.t == 0.5 && new.enter == 0.5 && new.leave == 0.0
+}
+test "the first scene has nothing to come in over" {
+    let r = Reel.new()
+    r.join("one", .Hook, 2.0, .Dissolve, 0.5)
+    assert r.now(0, 0.0).enter == 1.0
+}
+test "keys hold beyond their ends and pass through each other" {
+    let k = [key(1.0, 10.0, .Linear), key(2.0, 20.0, .Linear), key(4.0, 0.0, .InOut)]
+    assert along(k, 0.0) == 10.0 && along(k, 1.5) == 15.0 && along(k, 2.0) == 20.0 && along(k, 9.0) == 0.0
+}
+test "a wandering hand is smooth, bounded and repeatable" {
+    let last = wander(0.0, 2.0, 5)
+    for i in 1..400u32 {
+        let v = wander(i.to_f32() / 100.0, 2.0, 5)
+        assert v >= -1.0 && v <= 1.0 && std.f32.abs(v - last) < 0.08
+        last = v
+    }
+    assert wander(1.23, 2.0, 5) == wander(1.23, 2.0, 5) && wander(1.23, 2.0, 5) != wander(1.23, 2.0, 6)
+}
+test "a caption is said word by word" {
+    let all = [caption(1.0, 3.0, "a considerably longer word"), caption(3.0, 4.0, "next")]
+    assert caption_at(all, 0.5) is .None
+    let .Some(i) = caption_at(all, 1.0) else { assert false; return }
+    assert i == 0 && all[0].words_said(1.0) == 1 && all[0].words_said(2.99) == 4
+    assert all[0].words_said(1.5) == 2
+}

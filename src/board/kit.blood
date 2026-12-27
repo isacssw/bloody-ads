@@ -1,0 +1,74 @@
+/// Everything that is slow to make and the same in every frame: fonts, pictures, lines already shaped.
+/// A worker keeps one and lends it to each board in turn.
+namespace board
+
+priv struct Loaded { name: str, file: ot.Face, axes: Vec<ot.Axis> }
+/// A font at one place on its axes.
+priv struct Cut { key: str, face: u64, at: ot.Instance, cap: f32, ex: f32 }
+priv struct Piece { text: str, l: f32, r: f32, path: gfx.Path }
+/// One line at one pixel to the em, its ink starting at x 0.
+priv struct Line { wide: f32, pieces: Vec<Piece>, missing: bool }
+
+/// A picture by name. Copy it freely.
+@derive(Copy, Eq, Show)
+pub struct Photo { pub w: f32, pub h: f32, priv image: gfx.Image }
+priv struct Named { name: str, photo: Photo }
+
+pub struct Kit {
+    priv faces: Vec<Loaded>
+    priv shapers: Vec<ot.Shaper>
+    priv cuts: Vec<Cut>
+    priv lines: Map<str, Line>
+    priv photos: Vec<Named>
+    priv st: ras.Store
+    priv cache: ras.Cache
+    priv speck: gfx.Image
+}
+
+priv const SPECK: i32 = 256
+/// A tile of soft grey noise from a fixed seed, the same on every machine.
+@overflow(wrap)
+priv fn speckle() -> Vec<u8> {
+    let out: Vec<u8> = []
+    let s: u32 = 0x9e3779b9
+    for _ in 0..(SPECK * SPECK) {
+        // Three throws a pixel lean towards the middle, as film does.
+        let sum: u32 = 0
+        for _ in 0..3u32 {
+            s = s ^ (s << 13)
+            s = s ^ (s >> 17)
+            s = s ^ (s << 5)
+            sum += s >> 24
+        }
+        let v = (sum / 3).to_u8()
+        out.push(v)
+        out.push(v)
+        out.push(v)
+        out.push(255)
+    }
+    out
+}
+pub fn Kit.new() -> Kit {
+    let st = ras.Store.new()
+    let speck = st.image(SPECK, SPECK, false, speckle())
+    Kit { faces: [], shapers: [], cuts: [], lines: Map.new(), photos: [], st: move st, cache: ras.Cache.new(), speck }
+}
+pub fn Kit.add_face(mut k: Kit, name: str, move bytes: Vec<u8>) fails { Error } {
+    let .Some(file) = ot.Face.from_bytes(move bytes, 0) else { fail Error { detail: "face \"$name\" is not a font this can read" } }
+    let axes = file.axes()
+    k.faces.push(Loaded { name: name.clone(), file: move file, axes: move axes })
+    k.shapers.push(ot.Shaper.new())
+}
+pub fn Kit.add_photo(mut k: Kit, name: str, bytes: [u8]) fails { Error } {
+    let .Some(p) = pix.decode(bytes, pix.How {}) else { fail Error { detail: "picture \"$name\" is not a file this can read" } }
+    let photo = k.keep_pixels(p.w, p.h, p.rgba)
+    k.photos.push(Named { name: name.clone(), photo })
+}
+/// Pixels as red, green, blue, alpha.
+pub fn Kit.keep_pixels(mut k: Kit, w: u32, h: u32, rgba: [u8]) -> Photo {
+    let image = k.st.image(w.to_i32(), h.to_i32(), false, rgba)
+    k.st.make_mipmaps(image)
+    Photo { w: w.to_f32(), h: h.to_f32(), image }
+}
+/// Nothing at all, to hold the place of a kit that is out on loan.
+fn Kit.new_empty() -> Kit { Kit { faces: [], shapers: [], cuts: [], lines: Map.new(), photos: [], st: ras.Store.new(), cache: ras.Cache.new(), speck: gfx.NO_IMAGE } }

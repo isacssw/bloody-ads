@@ -1,0 +1,7 @@
+/// A film for a lamp: a room at eleven that is lit like noon, and one that is not.
+Package {
+    name: "sundown"
+    entry: "sundown.main"
+    caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Scheduler]
+    deps: [Dep { name: "core" }, Dep { name: "sound" }, Dep { name: "board" }, Dep { name: "host", caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Scheduler] }]
+}

@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# The vendored packages' own tests, then the engine's. `./bloody-ads verify` proves the ads.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+read -r VERSION COMMIT _ < scripts/BLOOD_SHA
+BLOOD="$PWD/.toolchain/blood-$VERSION-${COMMIT:0:9}/bin/blood"
+[[ -x "$BLOOD" ]] || { echo "test: Blood $VERSION is not here yet; run ./bloody-ads setup" >&2; exit 2; }
+mkdir -p build
+TOTAL=0
+for p in vendor/{gfx,ras,ot,pix,breaks} src/{core,sound,board,check,host}; do
+    printf '%-14s ' "$p"
+    "$BLOOD" test "$p" > build/test.log 2>&1 || { cat build/test.log; exit 1; }
+    tail -1 build/test.log
+    N=$(sed -n 's/.* passed=\([0-9]*\).*/\1/p' build/test.log | tail -1)
+    [[ "${N:-0}" -gt 0 ]] || { echo "test: no test ran in $p" >&2; exit 1; }
+    TOTAL=$((TOTAL + N))
+done
+echo "ok: $TOTAL tests passed"

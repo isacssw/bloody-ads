@@ -1,0 +1,33 @@
+/// Say here what the viewer sees first, and what they conclude.
+namespace NAME
+
+pub struct Ad {}
+fn about() -> board.Ad {
+    board.Ad {
+        name: "NAME"
+        idea: "One sentence: what is noticed first, and what it means."
+        faces: [board.FaceFile { name: "text", file: "faces/Figtree.ttf" }]
+        // A still for now; for a film add: motion: .Some(board.Motion { seconds: 8.0, poster: 6.0 })
+    }
+}
+fn main() { provide { std.sys.Host, std.tasks.PoolTasks } { host.run(Ad {}, about()) } }
+
+impl board.Art for Ad {
+    fn controls(_: Ad, mut c: core.Controls) {
+        c.text("headline", "Say one thing", 6, "The one thing")
+        c.text("cta", "Do it", 4, "Call to action")
+    }
+
+    fn draw(_: Ad, mut b: board.Board) {
+        // This is a blank sheet with the roles on it, not a layout to keep.
+        let s = b.safe
+        b.fill(b.frame, 0.0, board.hex(0xffffff))
+        let ty = board.Type { face: "text", wght: 700.0, track: -0.03, lead: 1.0 }
+        let head = b.fit(ty, b.say("headline"), s, 3, 160.0)
+        b.ink(.Headline, head, board.hex(0x111111))
+        let act = b.set(ty, b.say("cta"), 48.0, s)
+        b.ink(.Cta, act.on(s.b), board.hex(0x111111))
+        let name = b.set(ty, "NAME", 48.0, s)
+        b.ink(.Brand, name.moved(s.r - name.box.r, s.b - name.box.b), board.hex(0x111111))
+    }
+}

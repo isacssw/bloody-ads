@@ -1,0 +1,81 @@
+/// What may be changed about an ad without compiling it: named, typed and bounded. `--set` goes through
+/// here, so it cannot be used to break the design.
+namespace core
+
+pub struct Refused { pub detail: str }
+
+pub enum Kind {
+    /// At most so many words.
+    Text { words: u64 }
+    Number { min: f32, max: f32 }
+    Color
+    Choice { of: Vec<str> }
+}
+pub struct Control { pub name: str, pub help: str, pub kind: Kind, pub value: str, pub first: str }
+pub struct Controls { pub items: Vec<Control>, pub faults: Vec<str> }
+pub fn Controls.new() -> Controls { Controls { items: [], faults: [] } }
+
+priv fn add(mut c: Controls, name: str, help: str, move kind: Kind, value: str) {
+    for x in c.items { if x.name == name { c.faults.push("control \"$name\" is declared twice"); return } }
+    let one = Control { name: name.clone(), help: help.clone(), kind: move kind, value: value.clone(), first: value.clone() }
+    if refusal(one, value) is .Some(why) { c.faults.push("control \"$name\" starts out of bounds: $why") }
+    c.items.push(move one)
+}
+/// Copy, with the most words it may ever have.
+pub fn Controls.text(mut c: Controls, name: str, value: str, words: u64, help: str) { add(mut c, name, help, .Text { words }, value) }
+pub fn Controls.number(mut c: Controls, name: str, value: f32, min: f32, max: f32, help: str) { add(mut c, name, help, .Number { min, max }, "$value") }
+/// A colour as `#rrggbb`.
+pub fn Controls.color(mut c: Controls, name: str, value: str, help: str) { add(mut c, name, help, .Color, value) }
+pub fn Controls.choice(mut c: Controls, name: str, value: str, move of: Vec<str>, help: str) { add(mut c, name, help, .Choice { of }, value) }
+
+pub fn words_in(s: str) -> u64 {
+    let n: u64 = 0
+    for line in s.split("\n") { for w in line.split(" ") { if !w.is_empty() { n += 1 } } }
+    n
+}
+/// `#rrggbb` as a number.
+pub fn parse_hex(s: str) -> Option<u32> {
+    if s.len() != 7 || s.byte(0) != '#' { return .None }
+    let v: u32 = 0
+    for i in 1..7u64 {
+        let c = s.byte(i)
+        let d: u8 = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { return .None }
+        v = v * 16 + d.to_u32()
+    }
+    .Some(v)
+}
+/// Why `value` will not do, if so.
+priv fn refusal(c: Control, value: str) -> Option<str> {
+    match c.kind {
+        .Text { words } => {
+            let n = words_in(value)
+            if n == 0 { return .Some("expected some words") }
+            if n > words { return .Some("expected at most $words words, got $n") }
+        }
+        .Number { min, max } => {
+            let .Some(v) = (try std.num.parse_f32(value)).ok() else { return .Some("expected a number in $min..$max") }
+            if !(v >= min && v <= max) { return .Some("expected a number in $min..$max") }
+        }
+        .Color => if parse_hex(value) is .None { return .Some("expected a colour such as #1c1e1c") }
+        .Choice { of } => {
+            for o in of { if o == value { return .None } }
+            return .Some("expected one of ${std.text.join(of, ", ")}")
+        }
+    }
+    .None
+}
+pub fn Controls.set(mut c: Controls, name: str, value: str) fails { Refused } {
+    for x in mut c.items {
+        if x.name == name {
+            if refusal(x, value) is .Some(why) { fail Refused { detail: "invalid --set $name=\"$value\": $why" } }
+            x.value = value.clone()
+            return
+        }
+    }
+    fail Refused { detail: "no control named \"$name\"; this ad has ${std.text.join([x.name.clone() for x in c.items], ", ")}" }
+}
+priv fn find(c: Controls, name: str) -> Option<str> {
+    for x in c.items { if x.name == name { return .Some(x.value.clone()) } }
+    .None
+}
+pub fn Controls.get(c: Controls, name: str) -> Option<str> { find(c, name) }

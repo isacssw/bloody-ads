@@ -1,0 +1,4 @@
+full=£28
+half=£14
+pair=Both, £42.
+ground=#ff9a3c

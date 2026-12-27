@@ -1,0 +1,144 @@
+/// A music bed from step patterns. A bar has sixteen steps; a pattern repeats until its part ends. `.`
+/// rests, `x` strikes, and a figure from 1 to 9 is a note of the scale, so nothing can be out of key.
+namespace sound
+
+@derive(Copy, Eq, Show)
+pub enum Scale { Major, Minor, Dorian, Pentatonic }
+priv fn steps_of(s: Scale) -> Vec<i32> {
+    match s {
+        .Major => [0, 2, 4, 5, 7, 9, 11]
+        .Minor => [0, 2, 3, 5, 7, 8, 10]
+        .Dorian => [0, 2, 3, 5, 7, 9, 10]
+        .Pentatonic => [0, 3, 5, 7, 10]
+    }
+}
+@derive(Copy, Eq, Show)
+pub enum Voice { Kick, Snare, Clap, Hat, Shaker, Bass, Pluck, Keys, Pad }
+
+/// One line of the arrangement: what plays, its steps, and in which bars (`from` counts from 0, `to` is
+/// the first bar without it).
+pub struct Part {
+    pub voice: Voice
+    pub steps: str
+    pub from: u64 = 0
+    pub to: u64 = 100_000
+    pub gain: f32 = 0.0
+    pub octave: i32 = 0
+    pub pan: f32 = 0.0
+}
+pub struct Groove {
+    pub bpm: f32
+    pub bars: u64
+    /// The first note of the scale, as a MIDI number: 60 is the C in the middle, 57 the A below it.
+    pub root: i32
+    pub scale: Scale
+    /// How late every second step is, 0 to 0.6 of a step.
+    pub swing: f32 = 0.0
+    pub parts: Vec<Part> = []
+}
+pub fn Groove.bar(g: Groove) -> f32 { 240.0 / g.bpm }
+pub fn Groove.seconds(g: Groove) -> f32 { g.bar() * g.bars.to_f32() }
+pub fn hz(note: i32) -> f32 { 440.0 * std.f32.exp2((note - 69).to_f32() / 12.0) }
+/// The pitch of a figure in the scale: 1 is the root, 8 its octave in a scale of seven.
+fn Groove.pitch(g: Groove, degree: u8, octave: i32) -> f32 {
+    let s = steps_of(g.scale)
+    let d = degree.to_u64() - 1
+    hz(g.root + s[d % s.len()] + 12 * (d / s.len()).to_i32() + 12 * octave)
+}
+
+/// Plays every part. The drums push the held voices down a little, as a compressor would.
+pub fn Groove.play(g: Groove) -> Clip {
+    let step = g.bar() / 16.0
+    let drums = silence(g.seconds() + 1.5)
+    let held = silence(g.seconds() + 1.5)
+    let kicks: Vec<f32> = []
+    let faults: Vec<str> = []
+    for p in g.parts {
+        if p.steps.is_empty() { continue }
+        let memo: Map<u64, Clip> = Map.new()
+        let drum = p.voice == .Kick || p.voice == .Snare || p.voice == .Clap || p.voice == .Hat || p.voice == .Shaker
+        let fits = true
+        for i in 0..p.steps.len() {
+            let c = p.steps.byte(i)
+            if !(c == '.' || c == '-' || (c >= '1' && c <= '9') || (drum && c == 'x')) { fits = false }
+        }
+        if !fits { faults.push("${p.voice} cannot play \"${p.steps}\": ${if drum { "x strikes" } else { "1 to 9 are its notes" }}, - holds, . rests"); continue }
+        let last = std.num.min(p.to, g.bars)
+        for bar in p.from..last {
+            for i in 0..16u64 {
+                let c = p.steps.byte(((bar - p.from) * 16 + i) % p.steps.len())
+                if c == '.' || c == '-' { continue }
+                let late: f32 = if i % 2 == 1 { g.swing * step } else { 0.0 }
+                let at = bar.to_f32() * g.bar() + i.to_f32() * step + late
+                // A held note lasts through the dashes after it, over bar lines too.
+                let room = (last - bar) * 16 - i
+                let hold: u64 = 1
+                while hold < room && hold < p.steps.len() && p.steps.byte(((bar - p.from) * 16 + i + hold) % p.steps.len()) == '-' { hold += 1 }
+                let key = if drum { 0u64 } else { (c - '0').to_u64() * 100_000 + hold }
+                if !memo.contains(key) { memo.insert(key, if drum { drum_of(p.voice) } else { note_of(p.voice, g.pitch(c - '0', p.octave), step * hold.to_f32()) }) }
+                if p.voice == .Kick { kicks.push(at) }
+                // Every fourth step leans in, the others give way.
+                let lean: f32 = if i % 4 == 0 { 0.0 } else { -2.5 }
+                if memo.get_view(key) is .Some(s) { if drum { drums.lay(s, at, p.gain + lean, p.pan) } else { held.lay(s, at, p.gain, p.pan) } }
+            }
+        }
+    }
+    let dip = Vec.filled(held.l.len(), 1.0f32)
+    for k in kicks {
+        let from = samples(k)
+        for i in 0..samples(0.24) {
+            if from + i >= dip.len() { break }
+            let x = i.to_f32() / samples(0.24).to_f32()
+            dip[from + i] = std.num.min(dip[from + i], 0.55 + 0.45 * x * x)
+        }
+    }
+    for i in 0..held.l.len() {
+        drums.l[i] += held.l[i] * dip[i]
+        drums.r[i] += held.r[i] * dip[i]
+    }
+    drums.faults = move faults
+    drums
+}
+priv fn drum_of(v: Voice) -> Clip {
+    let (h, s, u) = (hiss(17), sieve(), sieve())
+    match v {
+        .Kick => mono(0.42) { t => std.f32.sin(TAU * (47.0 * t + 120.0 * 0.028 * (1.0 - std.f32.exp(- t / 0.028)))) * dies(t, 0.075) * on(t, 0.001) * 0.95 }
+        .Snare => mono(0.26) { t => let (_, b, _) = s.pass(h.next(), 1900.0, 0.7); (b * dies(t, 0.032) * 0.75 + std.f32.sin(TAU * 186.0 * t) * dies(t, 0.028) * 0.5) * on(t, 0.000_6) }
+        .Clap => mono(0.3) { t => let (_, b, _) = s.pass(h.next(), 1300.0, 1.5); let k: f32 = if t < 0.022 { dies(t % 0.011, 0.003) } else { dies(t - 0.022, 0.034) }; b * k * 0.9 }
+        .Shaker => mono(0.09) { t => let (_, _, a) = s.pass(h.next(), 6500.0, 0.8); a * std.num.min(on(t, 0.018), dies(std.num.max(0.0, t - 0.018), 0.014)) * 0.3 }
+        _ => mono(0.08) { t => let (_, _, a) = s.pass(h.next(), 7800.0, 0.8); let (_, _, z) = u.pass(a, 7800.0, 0.8); z * dies(t, 0.011) * 0.42 }
+    }
+}
+priv fn saw(turns: f32) -> f32 { let x = turns - std.f32.floor(turns); 2.0 * x - 1.0 }
+priv fn note_of(v: Voice, f: f32, seconds: f32) -> Clip {
+    let s = sieve()
+    match v {
+        .Bass => mono(seconds + 0.12) { t =>
+            let gone: f32 = if t > seconds { dies(t - seconds, 0.02) } else { 1.0 }
+            let (low, _, _) = s.pass(saw(f * t) * 0.55 + std.f32.sin(TAU * f * t) * 0.6, 160.0 + 620.0 * dies(t, 0.06), 0.9)
+            low * on(t, 0.004) * gone * (0.7 + 0.3 * dies(t, 0.1)) * 0.6
+        }
+        .Pluck => mono(0.9) { t => std.f32.sin(TAU * f * t + 1.9 * dies(t, 0.035) * std.f32.sin(TAU * f * 2.0 * t)) * dies(t, 0.11) * on(t, 0.002) * 0.42 }
+        .Keys => mono(seconds + 1.0) { t =>
+            let gone: f32 = if t > seconds { dies(t - seconds, 0.12) } else { 1.0 }
+            (std.f32.sin(TAU * f * t + 0.9 * dies(t, 0.2) * std.f32.sin(TAU * f * t)) + 0.12 * std.f32.sin(TAU * f * 7.0 * t) * dies(t, 0.03)) * dies(t, 0.55) * on(t, 0.003) * gone * 0.34
+        }
+        _ => pad(f, seconds)
+    }
+}
+/// Three saws a hair apart, dulled, slow to come and slow to go, wider than the speakers.
+priv fn pad(f: f32, seconds: f32) -> Clip {
+    let long = seconds + 0.7
+    let c = silence(long)
+    let (a, b) = (sieve(), sieve())
+    for i in 0..c.l.len() {
+        let t = i.to_f32() / RATE_F
+        let k = std.num.min(on(t, 0.28), if t > seconds { 1.0 - (t - seconds) / 0.7 } else { 1.0 })
+        let mid = saw(f * t)
+        let (l, _, _) = a.pass(mid + saw(f * 1.004 * t + 0.31), 900.0 + 260.0 * std.f32.sin(TAU * 0.21 * t), 0.7)
+        let (r, _, _) = b.pass(mid + saw(f * 0.996 * t + 0.67), 900.0 + 260.0 * std.f32.cos(TAU * 0.21 * t), 0.7)
+        c.l[i] = l * k * k * 0.13
+        c.r[i] = r * k * k * 0.13
+    }
+    c
+}

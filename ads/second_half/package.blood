@@ -1,0 +1,7 @@
+/// An offer for a physical product: the second cup is half price, so the frame shows half of it.
+Package {
+    name: "second_half"
+    entry: "second_half.main"
+    caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Scheduler]
+    deps: [Dep { name: "core" }, Dep { name: "sound" }, Dep { name: "board" }, Dep { name: "host", caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Scheduler] }]
+}

@@ -1,0 +1,30 @@
+namespace host
+
+priv fn no(args: Vec<str>) -> str { try { let _ = ask(args)?; "" } catch { Stop { detail } => detail } }
+
+test "a question is read, or refused with a reason" {
+    let a = try { ask(["shot", "--format", "4x5", "--feed", "--at", "1.5", "--set", "headline=a=b\\nc"])? } catch { Stop { .. } => Asked { cmd: "", sets: [], take: "", save: "", format: "", at: 0.0, feed: false, ui: false, json: false, stills: false, mute: false, crop: "", out: "" } }
+    assert a.cmd == "shot" && a.format == "4x5" && a.feed && !a.ui && a.at == 1.5
+    assert a.sets[0].0 == "headline" && a.sets[0].1 == "a=b\nc"
+    assert no(["shot", "--at", "soon"]).contains("seconds")
+    assert no(["shot", "--set", "headline"]).contains("name=value")
+    assert no(["shot", "--loud", "yes"]).contains("unknown option")
+    assert no(["check", "render"]).contains("one command")
+}
+test "a crop stays inside" {
+    let s = board.Shot { w: 2, h: 2, rgba: [1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4], marks: [], faults: [], frame: core.rect(0.0, 0.0, 2.0, 2.0), safe: core.rect(0.0, 0.0, 2.0, 2.0) }
+    assert (try { cropped(s, "1,1,1,1")?.rgba.clone() } catch { Stop { .. } => [] }) == [4, 4, 4, 4]
+    assert try { let _ = cropped(s, "1,1,2,1")?; false } catch { Stop { .. } => true }
+}
+test "a hash is written in full" { assert hash_of([]) == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262" }
+test "a clip that was never recorded leaves its film silent, not broken" { provide { std.sys.Host } {
+    let ad = board.Ad { name: "nobody", idea: "", faces: [], sounds: [board.SoundFile { name: "voice", file: "voice.wav", optional: true }] }
+    let got = try { sounds(ad)? } catch { Stop { .. } => [] }
+    assert got.len() == 1 && got[0].clip is .None
+    ad.sounds[0].optional = false
+    assert try { let _ = sounds(ad)?; "" } catch { Stop { detail } => detail }.contains("neither")
+} }
+test "a take cannot be called by a path, and a second is a second" {
+    assert no(["save", "../x"]).contains("a take is called by") && no(["shot", "--take", "a/b"]).contains("a take is called by")
+    assert no(["shot", "--at", "nan"]).contains("seconds") && no(["shot", "--at", "-3"]).contains("seconds")
+}

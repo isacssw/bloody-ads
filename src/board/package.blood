@@ -1,0 +1,8 @@
+/// The canvas an ad draws on: type set by its ink, pictures, layers, and what every mark reports about
+/// itself. Needs nothing but memory. `ras`, `gfx` and `ot` stay behind this door.
+Package {
+    name: "board"
+    caps: []
+    test_caps: [.Env, .Fs, .Stdio]
+    deps: [Dep { name: "core" }, Dep { name: "sound" }, Dep { name: "gfx" }, Dep { name: "ras" }, Dep { name: "ot" }, Dep { name: "pix" }]
+}

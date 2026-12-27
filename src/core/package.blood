@@ -1,0 +1,6 @@
+/// The plain values an ad is made of: rects, formats, colours, controls and time. Draws nothing.
+Package {
+    name: "core"
+    caps: []
+    test_caps: [.Env, .Fs, .Stdio]
+}

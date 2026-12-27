@@ -1,0 +1,7 @@
+/// Everything a film is heard with, made from arithmetic: small sounds, a music bed from step patterns,
+/// voices from files, and one mix that ducks, measures and limits. Needs nothing but memory.
+Package {
+    name: "sound"
+    caps: []
+    deps: [Dep { name: "core" }]
+}

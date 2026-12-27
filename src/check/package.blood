@@ -1,0 +1,8 @@
+/// The rules an ad is held to. It draws the ad, reads what the marks reported, and says what is wrong,
+/// how far off it is and what to do. Knows nothing of files or commands.
+Package {
+    name: "check"
+    caps: []
+    test_caps: [.Env, .Fs, .Stdio]
+    deps: [Dep { name: "core" }, Dep { name: "sound" }, Dep { name: "board" }, Dep { name: "pix" }]
+}

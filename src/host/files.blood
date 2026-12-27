@@ -1,0 +1,73 @@
+/// What the host reads and writes.
+namespace host
+
+pub struct Stop { pub detail: str }
+
+fn read(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Stop } {
+    try { std.sys.Fs.read(path)? } catch { std.sys.IoError { kind, .. } => fail Stop { detail: "$path: ${kind.message()}" } }
+}
+fn write(path: str, bytes: [u8]) needs { std.sys.Fs } fails { Stop } {
+    try { std.sys.Fs.write(path, bytes.to_vec())? } catch { std.sys.IoError { kind, .. } => fail Stop { detail: "$path: ${kind.message()}" } }
+}
+fn rename(from: str, to: str) needs { std.sys.Fs } fails { Stop } {
+    try { std.sys.Fs.rename(from, to)? } catch { std.sys.IoError { kind, .. } => fail Stop { detail: "$to: ${kind.message()}" } }
+}
+fn make_dir(path: str) needs { std.sys.Fs } fails { Stop } {
+    try { std.sys.Fs.make_dir_all(path)? } catch { std.sys.IoError { kind, .. } => fail Stop { detail: "$path: ${kind.message()}" } }
+}
+fn there(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.exists(path)).ok() ?? false }
+fn hash_of(bytes: [u8]) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    let h = std.hash.blake3(bytes)
+    for b in h { out = "$out${digits[(b >> 4).to_u64()..((b >> 4).to_u64() + 1)]}${digits[(b & 15).to_u64()..((b & 15).to_u64() + 1)]}" }
+    out
+}
+
+/// The files an ad needs, read once and given to every worker.
+struct Stuff { faces: Vec<(str, Vec<u8>)>, pictures: Vec<(str, Vec<u8>)> }
+/// An ad's own `assets/` comes before the shared `brands/`.
+priv fn look(ad: str, file: str) -> Option<str> needs { std.sys.Fs } {
+    for path in ["ads/$ad/assets/$file", "brands/$file"] { if there(path) { return .Some(path.clone()) } }
+    .None
+}
+priv fn find(ad: str, file: str) -> str needs { std.sys.Fs } fails { Stop } {
+    look(ad, file) ?? fail Stop { detail: "$file is neither in ads/$ad/assets nor in brands" }
+}
+fn gather(ad: board.Ad) -> Stuff needs { std.sys.Fs } fails { Stop } {
+    let s = Stuff { faces: [], pictures: [] }
+    for f in ad.faces { s.faces.push((f.name.clone(), read(find(ad.name, f.file)?)?)) }
+    for p in ad.pictures { s.pictures.push((p.name.clone(), read(find(ad.name, p.file)?)?)) }
+    s
+}
+fn kit_of(s: Stuff) -> board.Kit fails { board.Error } {
+    let k = board.Kit.new()
+    for (name, bytes) in s.faces { k.add_face(name, bytes.clone())? }
+    for (name, bytes) in s.pictures { k.add_photo(name, bytes)? }
+    k
+}
+/// The sounds an ad lists. A WAV at 48 kHz is read as it is; anything else goes through ffmpeg once.
+fn sounds(ad: board.Ad) -> Vec<sound.Named> needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let out: Vec<sound.Named> = []
+    for s in ad.sounds {
+        let .Some(path) = look(ad.name, s.file) else {
+            if !s.optional { fail Stop { detail: "${s.file} is neither in ads/${ad.name}/assets nor in brands; say `optional: true` if the film may go without it" } }
+            out.push(sound.Named { name: s.name.clone(), clip: .None })
+            continue
+        }
+        let clip = sound.from_wav(read(path)?)
+        if clip is .None {
+            let c = std.sys.command("ffmpeg")
+            for a in ["-v", "error", "-i", path.clone(), "-vn", "-ac", "2", "-ar", "48000", "-c:a", "pcm_f32le", "-f", "wav", "-"] { c.args.push(a.clone()) }
+            clip = sound.from_wav(try { std.sys.run_bytes(c, 1_000_000_000)?.stdout } catch {
+                std.sys.IoError { .. } => fail Stop { detail: "$path is not a 48 kHz WAV, and ffmpeg is not here to turn it into one" }
+            })
+        }
+        if clip is .None { fail Stop { detail: "$path is not a sound this can read" } }
+        out.push(sound.Named { name: s.name.clone(), clip: move clip })
+    }
+    out
+}
+fn png(s: board.Shot) -> Vec<u8> fails { Stop } {
+    pix.png_of(pix.Pixels { w: s.w, h: s.h, rgba: s.rgba.clone(), opaque: true }) ?? fail Stop { detail: "the picture could not be written as PNG" }
+}

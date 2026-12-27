@@ -1,0 +1,89 @@
+/// Pascal's excuse, and the answer to it. The whole line stands on paper; the five words that matter
+/// stay when the rest pales, and the answer comes up from below in red.
+namespace less_time
+
+pub struct Ad {}
+fn about() -> board.Ad {
+    board.Ad {
+        name: "less_time"
+        idea: "Pascal had no time to write it shorter; now something else does."
+        faces: [board.FaceFile { name: "serif", file: "faces/YoungSerif.ttf" }, board.FaceFile { name: "sans", file: "faces/Figtree.ttf" }]
+        motion: .Some(board.Motion { seconds: 10.5, poster: 6.6 })
+    }
+}
+fn main() { provide { std.sys.Host, std.tasks.PoolTasks } { host.run(Ad {}, about()) } }
+
+priv const PAPER: u32 = 0xf5efe3
+priv const INK: u32 = 0x201b16
+priv const PALE: u32 = 0x8f8470
+priv const RED: u32 = 0xc4341a
+/// Words of the quote that stay, counted from 0: "I have not had time".
+priv const KEPT: [u64; 5] = [8, 9, 10, 11, 12]
+priv const RISE: core.Span = core.Span { from: 4.5, to: 5.2 }
+priv const LEAVE: core.Span = core.Span { from: 7.1, to: 7.5 }
+priv const LIFT: core.Span = core.Span { from: 7.5, to: 8.4 }
+
+priv fn serif(lead: f32) -> board.Type { board.Type { face: "serif", track: -0.022, lead } }
+priv fn sans(wght: f32) -> board.Type { board.Type { face: "sans", wght, track: -0.005, lead: 1.1 } }
+
+impl board.Art for Ad {
+    fn controls(_: Ad, mut c: core.Controls) {
+        c.text("quote", "I have made this longer than usual because I have not had time to make it shorter.", 17, "The line, word for word; the ad picks out words 9 to 13")
+        c.text("who", "Blaise Pascal, in a letter, 1656", 8, "Whose line it is")
+        c.text("answer", "Brevier has.", 4, "The answer to it")
+        c.text("cta", "Shorten a draft", 4, "Call to action")
+    }
+
+    fn score(_: Ad, c: core.Controls, mut m: sound.Mix) {
+        // A pen, one stroke for each word as it is read; then the page turns red.
+        for i in 0..core.words_in(c.get("quote") ?? "") { m.hit(sound.key_press(i.to_u32() + 3), 0.02 + i.to_f32() * 0.2, -13.0, i.to_f32() / 10.0 - 0.8) }
+        m.hit(sound.whoosh(0.75), RISE.from, -7.0, 0.0)
+        m.hit(sound.impact(), RISE.to - 0.25, -9.0, 0.0)
+        m.hit(sound.whoosh(0.8), LIFT.from, -12.0, 0.0)
+        m.hit(sound.chime([523.25, 783.99], 0.11).room(0.25, 1.2), LIFT.to - 0.1, -12.0, 0.0)
+    }
+
+    fn draw(_: Ad, mut b: board.Board) {
+        let (paper, ink, pale, red) = (board.hex(PAPER), board.hex(INK), board.hex(PALE), board.hex(RED))
+        let (s, t) = (b.safe, b.t)
+        b.fill(b.frame, 0.0, paper)
+
+        // The answer's ground rises once the excuse has been read.
+        let rise = RISE.eased(t, .Expo)
+        let split = b.pick(core.Per { tall: 918.0, portrait: 850.0, square: 676.0, wide: 660.0 })
+        let shore = core.mix(b.frame.b, split, rise)
+        let answer = b.fit(serif(1.0), b.say("answer"), core.Rect { t: split + 66.0, ..s }, 1, 142.0)
+
+        // Read once, at the pace of a voice; then only five words stay.
+        let quote = b.fit(serif(1.08), b.say("quote"), core.Rect { b: split - 118.0, ..s }, 9, 140.0)
+        let dim = core.span(3.7, 4.4).eased(t, .InOut)
+        let gone = LEAVE.eased(t, .InOut)
+        if gone <= 0.0 {
+            b.ink_by(.Headline, quote, { i =>
+                let read = core.span(-0.6, -0.25).after(i, 0.2).eased(t, .Out)
+                let on = board.blend(pale, ink, read)
+                if i >= KEPT[0] && i <= KEPT[4] { on } else { board.blend(on, pale, dim) }
+            })
+        } else {
+            b.group(board.Pose { alpha: 1.0 - gone }) { mut b => b.ink(.Detail, quote.only([0, 1, 2, 3, 4, 5, 6, 7, 13, 14, 15, 16]), pale) }
+            // The letter has become as short as its answer, and is set at the same size.
+            let to = b.fit(serif(1.04), "I have\nnot had time", core.Rect { b: split, ..s }, 2, answer.size)
+            b.ink(.Headline, quote.only(KEPT).toward(to.on(split - 66.0), LIFT.eased(t, .InOut)), ink)
+        }
+        let who = b.set(sans(500.0), b.say("who"), 34.0, s)
+        b.group(board.Pose { alpha: core.span(0.2, 0.7).at(t) * (1.0 - gone) }) { mut b => b.ink(.Support, who.moved(0.0, quote.box.b + 62.0 - who.box.t), board.hex(0x6d6353)) }
+
+        if rise <= 0.0 { return }
+        b.fill(core.Rect { t: shore, ..b.frame }, 0.0, red)
+        b.group(board.Pose { y: shore - split }) { mut b =>
+            b.ink(.Headline, answer, paper)
+            let foot = b.pick(core.Per { tall: 1248.0, portrait: 1278.0, square: 1008.0, wide: 984.0 })
+            let label = b.set(sans(650.0), b.say("cta"), 34.0, s)
+            let pill = core.rect(s.r - label.box.w() - 64.0, foot - 80.0, label.box.w() + 64.0, 80.0)
+            b.fill(pill, 40.0, paper)
+            b.ink(.Cta, label.centered(pill), board.hex(0x8f2410))
+            let name = b.set(serif(1.0), "Brevier", 56.0, s)
+            b.ink(.Brand, name.moved(0.0, pill.cy() - name.box.cy()), paper)
+        }
+    }
+}

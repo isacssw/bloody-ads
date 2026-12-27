@@ -1,0 +1,59 @@
+/// What an ad is: a name, its files, and one function that draws it.
+namespace board
+
+pub struct Error { pub detail: str }
+
+/// A font file and the name the ad calls it by. Paths are looked for in the ad's `assets/`, then in `brands/`.
+pub struct FaceFile { pub name: str, pub file: str }
+/// A picture file and the name the ad calls it by.
+pub struct PictureFile { pub name: str, pub file: str }
+
+/// A sound file and the name the ad calls it by. An optional one may be missing: the film then plays
+/// without it, which is how it is made before its voice is recorded.
+pub struct SoundFile { pub name: str, pub file: str, pub optional: bool = false }
+
+/// How long it runs, and the second whose frame is also the still.
+@derive(Copy, Eq, Show)
+pub struct Motion {
+    pub seconds: f32
+    pub poster: f32
+    pub fps: u32 = 30
+    /// How much of a frame the shutter is open, 0 to 1. 0.5 blurs movement as a film camera does; frames
+    /// in which nothing moves cost nothing extra.
+    pub shutter: f32 = 0.0
+}
+/// An ad of several scenes. It is as long as they are.
+pub struct Film { pub reel: core.Reel, pub poster: f32, pub fps: u32 = 30, pub shutter: f32 = 0.0 }
+
+pub struct Ad {
+    pub name: str
+    /// What the viewer notices first and what they conclude, in one sentence.
+    pub idea: str
+    pub faces: Vec<FaceFile>
+    pub pictures: Vec<PictureFile> = []
+    pub sounds: Vec<SoundFile> = []
+    /// For one idea that moves for 6 to 15 seconds. Left out for an ad that is only a still.
+    pub motion: Option<Motion> = .None
+    /// For a spot told in scenes. An ad has this or `motion`, not both.
+    pub film: Option<Film> = .None
+    /// Canvases by name; the three that every ad ships in when left out.
+    pub formats: Vec<str> = ["9x16", "4x5", "1x1"]
+}
+/// How it runs, whichever way that was said; `.None` for a still.
+pub fn Ad.runs(a: Ad) -> Option<Motion> {
+    if a.film is .Some(f) { return .Some(Motion { seconds: f.reel.seconds(), poster: f.poster, fps: f.fps, shutter: f.shutter }) }
+    a.motion
+}
+/// The second of the still.
+pub fn Ad.poster(a: Ad) -> f32 { if a.runs() is .Some(m) { m.poster } else { 0.0 } }
+
+/// What only code can say. An ad is a type of its own that does the first two, and the third if it is
+/// to be heard.
+pub trait Art {
+    /// What may be changed without compiling.
+    fn controls(art: Self, mut c: core.Controls)
+    /// The canvas `b` at second `b.t`. The same second must always give the same picture.
+    fn draw(art: Self, mut b: Board)
+    /// The soundtrack, made once for all canvases. An ad that leaves this out gets a silent track.
+    fn score(_art: Self, _c: core.Controls, mut _m: sound.Mix) {}
+}

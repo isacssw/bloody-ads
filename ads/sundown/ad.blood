@@ -1,0 +1,274 @@
+/// One room, three evenings. At eleven it is lit like noon; then the same evening again with a lamp that
+/// follows the sun in the window, six hours in eight seconds; then close enough to see that there is
+/// nothing on it to press. The lamp, its maker and its price are made up.
+namespace sundown
+
+pub struct Ad {}
+priv const BPM: f32 = 90.0
+priv fn reel() -> core.Reel {
+    let r = core.Reel.new()
+    r.cut("noon", .Hook, core.beat(BPM, 6.0))
+    r.join("dusk", .Body, core.beat(BPM, 12.0), .Iris { x: 0.7, y: 0.6 }, 0.9)
+    r.join("close", .Body, core.beat(BPM, 6.0), .Dissolve, 0.5)
+    r.join("end", .Cta, core.beat(BPM, 8.0), .Whip { x: -1.0, y: 0.0 }, 0.55)
+    r
+}
+fn about() -> board.Ad {
+    let r = reel()
+    let end = r.seconds()
+    board.Ad {
+        name: "sundown"
+        idea: "It is eleven at night and your lamp still says noon; this one goes down with the sun."
+        faces: [board.FaceFile { name: "soft", file: "faces/Fraunces.ttf" }, board.FaceFile { name: "sans", file: "faces/Inter.ttf" }]
+        film: .Some(board.Film { reel: move r, poster: end - 0.8, shutter: 0.5 })
+        formats: ["9x16", "16x9", "4x5", "1x1"]
+    }
+}
+fn main() { provide { std.sys.Host, std.tasks.PoolTasks } { host.run(Ad {}, about()) } }
+
+priv const CREAM: u32 = 0xfff0d8
+priv const NOON: u32 = 0xe6f3ff
+priv const AMBER: u32 = 0xffb25e
+priv const EMBER: u32 = 0xff8038
+priv const DARK: u32 = 0x101a1a
+
+priv fn soft(wght: f32) -> board.Type { board.Type { face: "soft", wght, track: -0.025, lead: 1.0 } }
+priv fn sans(wght: f32) -> board.Type { board.Type { face: "sans", wght, track: -0.012, lead: 1.1, tabular: true } }
+
+impl board.Art for Ad {
+    fn controls(_: Ad, mut c: core.Controls) {
+        c.text("hour", "It’s 11 p.m.", 4, "The first line")
+        c.text("noon", "Your lamp says noon.", 6, "What is wrong")
+        c.text("dusk", "This one goes down with the sun.", 8, "Over the evening")
+        c.text("close", "No app. No switch. It looks outside.", 8, "Close to the lamp")
+        c.text("end", "Light that knows what time it is.", 8, "The last line")
+        c.text("offer", "Sollow lamp, €149", 5, "What it is and what it costs")
+        c.text("cta", "See it at dusk", 4, "Call to action")
+    }
+
+    fn score(_: Ad, _c: core.Controls, mut m: sound.Mix) {
+        let r = reel()
+        // Nothing but the lamp's hum until the evening is allowed to begin.
+        let hum = sound.Groove { bpm: BPM, bars: 2, root: 47, scale: .Minor }
+        hum.parts.push(sound.Part { voice: .Pad, steps: "5---------------", gain: -8.0 })
+        let first = hum.play().part(0.0, r.at("dusk") + 0.5)
+        first.fade(0.02, 0.5)
+        m.bed(first, 0.0, -6.0)
+        let g = sound.Groove { bpm: BPM, bars: 7, root: 50, scale: .Dorian, swing: 0.16 }
+        g.parts.push(sound.Part { voice: .Pad, steps: "1---------------4---------------", gain: -1.0 })
+        g.parts.push(sound.Part { voice: .Pad, steps: "5---------------6---------------", gain: -4.0 })
+        g.parts.push(sound.Part { voice: .Keys, steps: "8..7..5...3.5...6..5..4...1.....", octave: 1, gain: -4.0, pan: -0.15 })
+        g.parts.push(sound.Part { voice: .Bass, steps: "1---....1-..5-..4---....4-..1-..", octave: -1, gain: -2.0 })
+        g.parts.push(sound.Part { voice: .Kick, steps: "x.......x.....x.", from: 1, gain: -5.0 })
+        g.parts.push(sound.Part { voice: .Snare, steps: "....x.......x...", from: 1, gain: -12.0 })
+        g.parts.push(sound.Part { voice: .Shaker, steps: "x.x.x.x.x.x.x.x.", from: 1, gain: -9.0, pan: 0.2 })
+        m.bed(g.play(), r.at("dusk"), -3.0)
+
+        m.hit(sound.click(), 0.02, -3.0, 0.4)
+        m.hit(sound.impact(), SAYS, -9.0, 0.0)
+        m.hit(sound.riser(0.9), r.at("dusk") - 0.8, -13.0, 0.0)
+        // The hours go by.
+        for i in 0..6u32 { m.hit(sound.tick(660.0 - i.to_f32() * 45.0), r.at("dusk") + EVENING.from + EVENING.length() * i.to_f32() / 6.0, -16.0, -0.3) }
+        m.hit(sound.whoosh(0.6), r.at("end") - 0.03, -7.0, 0.0)
+        m.hit(sound.chime([587.33, 739.99, 880.0], 0.1).room(0.2, 1.4), r.at("end") + 0.7, -13.0, 0.0)
+    }
+
+    fn draw(_: Ad, mut b: board.Board) {
+        b.play(reel()) { mut b, s => match s.name {
+            "noon" => noon(mut b)
+            "dusk" => dusk(mut b)
+            "close" => close(mut b, s)
+            _ => end(mut b)
+        } }
+    }
+}
+
+/// Where things stand in the room, on each canvas.
+priv struct Room { floor: f32, window: core.Rect, lamp: f32, tall: f32 }
+priv fn room(b: board.Board) -> Room {
+    if b.is(.Tall) { return Room { floor: 1600.0, window: core.rect(84.0, 850.0, 400.0, 520.0), lamp: 748.0, tall: 860.0 } }
+    if b.is(.Portrait) { return Room { floor: 1236.0, window: core.rect(72.0, 560.0, 370.0, 470.0), lamp: 758.0, tall: 660.0 } }
+    if b.is(.Square) { return Room { floor: 996.0, window: core.rect(72.0, 430.0, 330.0, 400.0), lamp: 758.0, tall: 540.0 } }
+    Room { floor: 960.0, window: core.rect(930.0, 170.0, 380.0, 530.0), lamp: 1580.0, tall: 780.0 }
+}
+
+/// How the light looks when `late` of the evening has passed, 0 for five o'clock and 1 for eleven.
+priv fn glow(late: f32) -> board.Color {
+    if late < 0.5 { return board.blend(board.hex(NOON), board.hex(AMBER), late * 2.0) }
+    board.blend(board.hex(AMBER), board.hex(EMBER), late * 2.0 - 1.0)
+}
+priv fn sky(late: f32) -> (board.Color, board.Color) {
+    let top: [board.Color; 4] = [board.hex(0x6fb2e6), board.hex(0x7c6aa8), board.hex(0x2b2a5e), board.hex(0x0b1230)]
+    let low: [board.Color; 4] = [board.hex(0xd8ecf7), board.hex(0xffa25e), board.hex(0x94466a), board.hex(0x1b2550)]
+    let x = core.clamp01(late) * 2.999
+    let i = x.to_u64()
+    (board.blend(top[i], top[i + 1], x - i.to_f32()), board.blend(low[i], low[i + 1], x - i.to_f32()))
+}
+
+/// The room at a time of day, with a lamp of a given colour and strength in it.
+priv fn scene(mut b: board.Board, late: f32, light: board.Color, power: f32) {
+    let (f, r) = (b.frame, room(b))
+    let day = 1.0 - core.clamp01(late * 1.4)
+    let wall = board.blend(board.hex(0x142322), board.hex(0x35524d), day)
+    let head = r.floor - r.tall * 0.8
+    // The wall runs on past the frame, so a camera may look up or down.
+    let far = f.inset(-600.0, -600.0)
+    b.ground(far, board.blend(wall, light, 0.17 * power), board.blend(wall, board.hex(0x0a1112), 0.62 - day * 0.3), (r.lamp + 600.0) / far.w(), (head + 600.0) / far.h(), b.u * 105.0)
+    window(mut b, r.window, late)
+    // The wall behind the lamp takes its colour.
+    b.pool(core.rect(r.lamp - r.tall * 0.62, head - r.tall * 0.55, r.tall * 1.24, r.tall * 1.24), r.tall * 0.2, light.fade(0.42 * power), .Screen)
+
+    let table = core.Rect { l: -600.0, t: r.floor, r: f.r + 600.0, b: f.b + 600.0 }
+    b.wash(table, 0.0, board.blend(board.hex(0x3b2419), light, 0.13 * power), board.hex(0x1a100c), 0.0, 0.0, 0.0, 0.8)
+    b.within(table, 0.0) { mut b => b.pool(core.rect(r.lamp - r.tall * 0.75, r.floor - r.tall * 0.10, r.tall * 1.5, r.tall * 0.26), r.tall * 0.06, light.fade(0.5 * power), .Screen) }
+    lamp(mut b, r.lamp, r.floor + b.u * 2.6, r.tall, light, power)
+}
+priv fn window(mut b: board.Board, r: core.Rect, late: f32) {
+    let (top, low) = sky(late)
+    b.fill(r.inset(-16.0, -16.0), 10.0, board.blend(board.hex(0x0d1615), board.hex(0x243a36), 1.0 - late))
+    b.within(r, 4.0) { mut b =>
+        b.wash(r, 0.0, top, low, 0.0, 0.0, 0.0, 0.92)
+        for i in 0..26u32 { b.disc(r.l + r.w() * (i.to_f32() + 0.2 + 0.6 * core.dice(i + 1)) / 26.0, r.t + r.h() * 0.66 * ((i * 11 % 26).to_f32() + core.dice(i + 40)) / 26.0, 1.2 + core.dice(i + 70) * 1.6, board.hex(0xffffff).fade(core.clamp01(late * 4.0 - 2.9) * 0.9)) }
+        // Down behind the hills by a quarter to nine.
+        let sun = r.w() * 0.17
+        let y = core.mix(r.t + r.h() * 0.12, r.b + sun, core.clamp01(late / 0.62))
+        let x = core.mix(r.l + r.w() * 0.3, r.l + r.w() * 0.66, core.clamp01(late / 0.62))
+        let hot = board.blend(board.hex(0xfffbe8), board.hex(0xff6a3c), core.clamp01(late * 1.9))
+        b.pool(core.rect(x - sun * 2.2, y - sun * 2.2, sun * 4.4, sun * 4.4), sun * 0.7, hot.fade(0.6), .Screen)
+        b.disc(x, y, sun, hot)
+        // And the moon is up by eleven.
+        let up = core.clamp01(late * 3.4 - 2.4)
+        b.path("M14 2 A10 10 0 1 0 22 14 A8.2 8.2 0 0 1 14 2 Z", 24.0, 24.0, core.rect(r.l + r.w() * 0.56, core.mix(r.t + r.h() * 0.42, r.t + r.h() * 0.14, up), r.w() * 0.23, r.w() * 0.23), 0.0, board.hex(0xf6efdc).fade(up))
+        let far = board.blend(board.hex(0x7d9c9b), board.hex(0x18203f), core.clamp01(late * 1.7))
+        let near = board.blend(board.hex(0x3f6159), board.hex(0x0b1226), core.clamp01(late * 1.7))
+        b.under([(r.l, r.t + r.h() * 0.74), (r.l + r.w() * 0.35, r.t + r.h() * 0.66), (r.l + r.w() * 0.7, r.t + r.h() * 0.78), (r.r, r.t + r.h() * 0.68)], true, r.b, far, far)
+        b.under([(r.l, r.t + r.h() * 0.88), (r.l + r.w() * 0.4, r.t + r.h() * 0.80), (r.r, r.t + r.h() * 0.90)], true, r.b, near, near)
+        b.fill(core.rect(r.cx() - 5.0, r.t, 10.0, r.h()), 0.0, board.blend(board.hex(0x0d1615), board.hex(0x243a36), 1.0 - late))
+        b.fill(core.rect(r.l, r.t + r.h() * 0.42, r.w(), 10.0), 0.0, board.blend(board.hex(0x0d1615), board.hex(0x243a36), 1.0 - late))
+    }
+    b.fill(core.rect(r.l - 34.0, r.b + 14.0, r.w() + 68.0, 18.0), 4.0, board.blend(board.hex(0x1a2826), board.hex(0x46645d), 1.0 - late))
+}
+/// A dome of opal glass on a stem of blackened brass, `h` tall, its foot on `foot`.
+priv fn lamp(mut b: board.Board, x: f32, foot: f32, h: f32, light: board.Color, power: f32) {
+    let (w, dome) = (h * 0.66, h * 0.36)
+    let metal = board.hex(0x2a211b)
+    let lit = board.blend(metal, light, 0.75 * power)
+    let base = core.rect(x - h * 0.17, foot - h * 0.045, h * 0.34, h * 0.05)
+    b.pool(core.rect(base.l - h * 0.05, foot - h * 0.02, base.w() + h * 0.1, h * 0.06), h * 0.02, board.hex(0x000000).fade(0.6), .Multiply)
+    b.wash(base, h * 0.022, metal, metal, 0.0, 0.0, 1.0, 0.0)
+    b.wash(core.Rect { b: base.t + h * 0.02, ..base }, h * 0.01, lit, metal, 0.5, 0.0, 1.0, 0.0)
+    let stem = core.rect(x - h * 0.016, foot - h + dome * 0.8, h * 0.032, h - dome * 0.8 - h * 0.035)
+    b.wash(stem, 0.0, lit, board.hex(0x15100d), 0.2, 0.0, 0.2, 0.55)
+
+    let r = core.rect(x - w * 0.5, foot - h, w, dome)
+    let shape = "M2 50 C2 20 24 2 50 2 C76 2 98 20 98 50 C98 56 74 59 50 59 C26 59 2 56 2 50 Z"
+    let glass = board.blend(board.hex(0xb9b2a4), light, power)
+    b.pool(r.inset(- h * 0.03, - h * 0.03), h * 0.055, light.fade(0.75 * power), .Screen)
+    b.path(shape, 100.0, 60.0, core.rect(r.l, r.t, r.w(), r.w() * 0.6), 0.0, glass)
+    b.masked(shape, 100.0, 60.0, core.rect(r.l, r.t, r.w(), r.w() * 0.6)) { mut b =>
+        // Brightest low in the glass, where the lamp itself sits.
+        b.wash(r.inset(0.0, -10.0), 0.0, board.blend(glass, board.hex(0x3a1a08), 0.38), glass.fade(0.0), 0.5, 0.0, 0.5, 0.75)
+        b.pool(core.rect(x - w * 0.30, r.t + dome * 0.42, w * 0.6, dome * 0.62), w * 0.075, board.blend(light, board.hex(0xffffff), 0.75).fade(0.95 * power), .Screen)
+        b.path("M14 34 C18 20 28 11 41 8", 100.0, 60.0, core.rect(r.l, r.t, r.w(), r.w() * 0.6), w * 0.014, board.hex(0xffffff).fade(0.35))
+    }
+}
+/// Room for words, beside the window on a wide canvas and above it on the others.
+priv fn page(b: board.Board) -> core.Rect {
+    let r = room(b)
+    if b.is(.Wide) { return core.Rect { r: r.window.l - 90.0, ..b.safe } }
+    core.Rect { b: r.window.t - b.pick(core.Per { tall: 90.0, portrait: 72.0, square: 54.0 }), ..b.safe }
+}
+
+/// The second at which the hook turns.
+priv const SAYS: f32 = 1.15
+priv fn noon(mut b: board.Board) {
+    let t = b.t
+    // It flickers on, twice, as such lamps do.
+    let power = core.along([core.key(0.0, 0.75, .Linear), core.key(0.07, 1.0, .Linear), core.key(0.12, 0.82, .Linear), core.key(0.18, 1.0, .Linear)], t)
+    let near = b.still_camera().toward(board.Camera { x: b.frame.cx(), y: b.frame.cy(), zoom: 1.05 }, core.span(0.0, 4.6).at(t))
+    b.through(near, 1.0) { mut b => scene(mut b, 1.0, board.hex(NOON), power) }
+    let p = page(b)
+    let (hour, says) = (b.say("hour"), b.say("noon"))
+    let set = b.fit(soft(620.0), "$hour\n${if b.is(.Tall) || b.is(.Wide) { broken(says) } else { says }}", p, 3, b.pick(core.Per { tall: 142.0, portrait: 124.0, square: 104.0, wide: 150.0 }))
+    let set = if b.is(.Wide) { set.moved(0.0, p.cy() - set.box.cy()) } else { set }
+    let n = core.words_in(hour)
+    // The hour is there at once. What the lamp says comes as a second thought.
+    b.mark(.Headline, "$hour $says") { mut b =>
+        for i in 0..set.words.len() {
+            let x = if i < n { 1.0 } else { core.span(SAYS, SAYS + 0.4).after(i - n, 0.08).eased(t, .Out) }
+            b.group(board.Pose { alpha: x, y: (1.0 - x) * 34.0 }) { mut b => b.ink(.Headline, set.word(i), board.hex(if i < n { 0x9fb8bd } else { 0xffffff })) }
+        }
+    }
+    b.grain(0.1)
+}
+/// In two lines of about the same length.
+priv fn broken(s: str) -> str {
+    let words = s.split(" ")
+    let half = words.len() / 2
+    "${std.text.join(words.slice(0, half), " ")}\n${std.text.join(words.slice(half, words.len()), " ")}"
+}
+
+priv const EVENING: core.Span = core.Span { from: 0.7, to: 6.6 }
+priv fn dusk(mut b: board.Board) {
+    let t = b.t
+    let late = EVENING.eased(t, .Linear)
+    // As the sun goes, so does the lamp: warmer, and down to a third.
+    let power = core.along([core.key(0.0, 0.9, .Linear), core.key(3.5, 0.95, .InOut), core.key(6.6, 0.62, .InOut)], t)
+    scene(mut b, late, glow(late), power)
+    let p = page(b)
+    let set = b.fit(soft(620.0), b.say("dusk"), core.Rect { b: p.b - b.u * 11.0, ..p }, 3, b.pick(core.Per { tall: 138.0, portrait: 118.0, square: 96.0, wide: 128.0 }))
+    let set = if b.is(.Wide) { set.moved(0.0, p.cy() - set.box.cy() - b.u * 5.0) } else { set }
+    b.arrive(.Headline, set, board.hex(CREAM), 0.6, board.Kinetic { how: .Rise, each: 0.1, over: 0.6 })
+    // Every ten minutes, from five to eleven.
+    let minutes = 1020 + (late * 36.0 + 0.001).to_u32() * 10
+    let (h, m) = (minutes / 60 - 12, minutes % 60)
+    let clock = b.set(sans(550.0), "$h:${m / 10}${m % 10} p.m.", b.u * 4.6, p)
+    b.group(board.Pose { alpha: core.span(0.6, 1.0).at(t) }) { mut b => b.ink(.Detail, clock.moved(p.l - clock.box.l, set.box.b + b.u * 9.0 - clock.box.b), glow(late)) }
+    b.grain(0.1)
+}
+
+priv fn close(mut b: board.Board, now: core.Now) {
+    let r = room(b)
+    // Close to the glass, and still drifting closer.
+    let at = core.rect(r.lamp - r.tall * 0.33, r.floor - r.tall, r.tall * 0.66, r.tall * 0.4)
+    let near = b.close_on(at, b.pick(core.Per { tall: 0.92, portrait: 0.80, square: 0.72, wide: 0.52 }))
+    let near = board.Camera { zoom: near.zoom * (1.0 + 0.07 * now.k()), x: near.x - b.pick(core.Per { tall: 0.0, portrait: 0.0, square: 0.0, wide: -225.0 }), y: near.y - b.pick(core.Per { tall: 250.0, portrait: 180.0, square: 160.0, wide: -40.0 }), ..near }
+    b.through(near, 1.0) { mut b => scene(mut b, 1.0, glow(0.8), 0.72) }
+    let s = b.safe
+    let room = if b.is(.Wide) { core.Rect { l: s.r - s.w() * 0.42, ..s } } else { core.Rect { b: s.t + s.h() * b.pick(core.Per { tall: 0.44, portrait: 0.40, square: 0.42 }), ..s } }
+    let lines = b.say("close").replace(". ", ".\n")
+    let set = b.fit(soft(620.0), lines, room, 3, b.pick(core.Per { tall: 126.0, portrait: 122.0, square: 104.0, wide: 128.0 }))
+    let set = if b.is(.Wide) { set.moved(0.0, room.cy() - set.box.cy()) } else { set }
+    b.arrive(.Headline, set, board.hex(CREAM), 0.35, board.Kinetic { how: .Mask, each: 0.1, over: 0.5 })
+    b.grain(0.1)
+}
+
+priv fn end(mut b: board.Board) {
+    let (s, t) = (b.safe, b.t)
+    // The room sits a little lower here, to leave the words more wall.
+    let low = b.pick(core.Per { tall: 110.0, portrait: 44.0, square: 24.0, wide: 0.0 })
+    let still = b.still_camera()
+    b.through(board.Camera { y: still.y - low, ..still }, 1.0) { mut b => scene(mut b, 1.0, glow(0.8), 0.72 + 0.05 * core.wander(t, 0.5, 4)) }
+    let p = page(b)
+    let p = core.Rect { b: p.b + low, ..p }
+    let size = b.pick(core.Per { tall: 74.0, portrait: 72.0, square: 62.0, wide: 80.0 })
+    let label = b.set(sans(650.0), b.say("cta"), b.pick(core.Per { tall: 42.0, portrait: 42.0, square: 38.0, wide: 56.0 }), s)
+    let h = label.size * 2.3
+    let pill = core.rect(p.l, p.b - h, label.box.w() + label.size * 2.0, h)
+    let offer = b.set(sans(500.0), b.say("offer"), label.size * if b.is(.Portrait) { 0.9 } else { 1.0 }, p)
+    // Over the button, or beside it where the page is short.
+    let beside = b.is(.Square)
+    let offer = if beside { offer.moved(pill.r + label.size * 0.7 - offer.box.l, pill.cy() - offer.box.cy()) } else { offer.moved(0.0, pill.t - label.size * 0.75 - offer.box.b) }
+    let brand = b.set(soft(700.0), "Sollow", size, p)
+    let line = b.fit(soft(560.0), b.say("end"), core.Rect { t: brand.box.b + size * 0.6, b: std.num.min(offer.box.t, pill.t) - size * 0.6, ..p }, if b.is(.Wide) { 4 } else { 3 }, b.pick(core.Per { tall: 104.0, portrait: 92.0, square: 78.0, wide: 128.0 }))
+    let on = core.span(0.2, 0.6).at(t)
+    b.group(board.Pose { alpha: on }) { mut b => b.ink(.Brand, brand, glow(0.6)) }
+    b.arrive(.Headline, line, board.hex(CREAM), 0.4, board.Kinetic { how: .Rise, each: 0.07, over: 0.5 })
+    let x = core.span(1.0, 1.4).eased(t, .Out)
+    b.group(board.Pose { alpha: x, y: (1.0 - x) * 24.0 }) { mut b =>
+        b.fill(pill, h * 0.5, board.hex(AMBER))
+        b.ink(.Cta, label.centered(pill), board.hex(DARK))
+        b.ink(.Support, offer, board.hex(CREAM))
+    }
+    b.grain(0.1)
+}

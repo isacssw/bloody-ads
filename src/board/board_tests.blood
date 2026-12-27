@@ -1,0 +1,207 @@
+namespace board
+
+priv fn kit() -> Kit needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let k = Kit.new()
+    k.add_face("sans", std.sys.Fs.read("brands/faces/Figtree.ttf")?)?
+    k.add_face("wide", std.sys.Fs.read("brands/faces/Bricolage.ttf")?)?
+    k
+}
+priv fn square() -> core.Format { core.Format { name: "t", w: 400, h: 400, shape: .Square, safe: core.Margins { top: 20.0, right: 20.0, bottom: 20.0, left: 20.0 } } }
+priv fn blank() -> Board needs { std.sys.Fs } fails { Error, std.sys.IoError } { Board.new(square(), 0.0, core.Controls.new(), true, kit()?) }
+priv fn pixel(s: Shot, x: u32, y: u32) -> (u8, u8, u8) { let i = ((y * s.w + x) * 4).to_u64(); (s.rgba[i], s.rgba[i + 1], s.rgba[i + 2]) }
+priv fn near(a: f32, b: f32, by: f32) -> bool { std.f32.abs(a - b) <= by }
+
+test "words hang by their ink and fill the room they are fitted to" { provide { std.sys.Host } {
+    let b = blank()?
+    let r = core.rect(30.0, 40.0, 300.0, 200.0)
+    let s = b.fit(Type { face: "sans", wght: 700.0 }, "Hello", r, 1, 900.0)
+    assert near(s.box.l, r.l, 0.01) && near(s.box.r, r.r, 0.5) && near(s.box.t, r.t, 0.01)
+    assert s.words.len() == 1 && s.lines == 1
+} }
+test "lines break evenly, not greedily" { provide { std.sys.Host } {
+    let b = blank()?
+    let s = b.fit(Type { face: "sans" }, "aaaa aaaa aaaa aaaa", core.rect(0.0, 0.0, 200.0, 400.0), 2, 400.0)
+    assert s.lines == 2
+    assert near(s.line(0).w(), s.line(1).w(), 1.0)
+} }
+test "a break in the text is kept" { provide { std.sys.Host } {
+    let b = blank()?
+    assert b.fit(Type { face: "sans" }, "one two\nthree", core.rect(0.0, 0.0, 300.0, 300.0), 1, 90.0).lines == 2
+} }
+test "a width axis makes a face narrower" { provide { std.sys.Host } {
+    let b = blank()?
+    let r = core.rect(0.0, 0.0, 900.0, 900.0)
+    assert b.set(Type { face: "wide", wdth: 75.0 }, "Narrow", 80.0, r).box.w() < b.set(Type { face: "wide", wdth: 100.0 }, "Narrow", 80.0, r).box.w() - 5.0
+} }
+test "words travel to where the same words are set" { provide { std.sys.Host } {
+    let b = blank()?
+    let r = core.rect(0.0, 0.0, 380.0, 380.0)
+    let from = b.set(Type { face: "sans" }, "I have time", 30.0, r)
+    let to = b.set(Type { face: "sans" }, "I\nhave time", 60.0, r)
+    let end = from.toward(to, 1.0)
+    let half = from.toward(to, 0.5)
+    assert end.box == to.box
+    assert near(half.words[2].box.l, (from.words[2].box.l + to.words[2].box.l) * 0.5, 0.01)
+} }
+test "contrast is what WCAG says" {
+    assert near(contrast(hex(0x000000), hex(0xffffff)), 21.0, 0.01)
+    assert near(contrast(hex(0x777777), hex(0xffffff)), 4.48, 0.01)
+}
+test "colours mix through OKLab and end where they should" {
+    assert blend(hex(0xff0000), hex(0x0000ff), 0.0) == hex(0xff0000)
+    let grey = blend(hex(0x000000), hex(0xffffff), 0.5)
+    assert near(grey.r, 0.388, 0.01) && near(grey.r, grey.b, 0.01)
+}
+test "a mark reports where it ended up, through groups" { provide { std.sys.Host } {
+    let b = blank()?
+    b.group(Pose { x: 100.0, y: 50.0, scale: 2.0 }) { mut b => b.claim(core.rect(10.0, 10.0, 20.0, 20.0), As { role: .Product, text: "x" }) }
+    assert b.marks[0].box == core.rect(120.0, 70.0, 40.0, 40.0)
+} }
+test "a group that is not there draws and reports nothing" { provide { std.sys.Host } {
+    let b = blank()?
+    b.group(Pose { alpha: 0.0 }) { mut b => b.claim(b.frame, As { role: .Product, text: "x" }) }
+    assert b.marks.is_empty()
+} }
+test "several inks make one mark" { provide { std.sys.Host } {
+    let b = blank()?
+    b.mark(.Headline, "both") { mut b =>
+        b.claim(core.rect(0.0, 0.0, 10.0, 10.0), As { role: .Detail, text: "a" })
+        b.claim(core.rect(90.0, 0.0, 10.0, 10.0), As { role: .Detail, text: "b" })
+    }
+    assert b.marks.len() == 1 && b.marks[0].box == core.rect(0.0, 0.0, 100.0, 10.0)
+} }
+test "path data draws what it says" { provide { std.sys.Host } {
+    let b = blank()?
+    b.fill(b.frame, 0.0, hex(0xffffff))
+    b.path("M0 0h10v10H0z", 10.0, 10.0, core.rect(100.0, 100.0, 100.0, 100.0), 0.0, hex(0xff0000))
+    let k = Kit.new()
+    let s = b.finish(mut k)
+    assert pixel(s, 150, 150) == (255, 0, 0) && pixel(s, 90, 150) == (255, 255, 255)
+} }
+test "a clip keeps the rest clean" { provide { std.sys.Host } {
+    let b = blank()?
+    b.within(core.rect(0.0, 0.0, 50.0, 50.0), 0.0) { mut b => b.fill(b.frame, 0.0, hex(0x000000)) }
+    let k = Kit.new()
+    let s = b.finish(mut k)
+    assert pixel(s, 10, 10) == (0, 0, 0) && pixel(s, 60, 60) == (255, 255, 255)
+} }
+test "a kit that was used draws the same as a new one" { provide { std.sys.Host } {
+    let used = kit()?
+    let shots: Vec<Shot> = []
+    for _ in 0..3u32 {
+        let b = Board.new(square(), 0.0, core.Controls.new(), false, move used)
+        b.ground(b.frame, hex(0xffcc00), hex(0x884400), 0.5, 0.5, 300.0)
+        b.ink(.Headline, b.fit(Type { face: "sans" }, "Same again", b.safe, 2, 200.0), hex(0x000000))
+        b.pool(core.rect(50.0, 300.0, 200.0, 30.0), 12.0, hex(0x000000).fade(0.5), .Multiply)
+        b.grain(0.3)
+        used = Kit.new()
+        shots.push(b.finish(mut used))
+    }
+    assert shots[0].rgba == shots[1].rgba && shots[1].rgba == shots[2].rgba
+} }
+test "letters come apart, and stand where the words stood" { provide { std.sys.Host } {
+    let b = blank()?
+    let r = core.rect(0.0, 0.0, 380.0, 380.0)
+    let (w, l) = (b.set(Type { face: "sans" }, "Off we go", 40.0, r), b.set(Type { face: "sans", split: .Letter }, "Off we go", 40.0, r))
+    assert w.words.len() == 3 && l.words.len() == 7
+    assert l.words[0].text == "O" && l.words[6].text == "o" && near(l.box.r, w.box.r, 0.8)
+} }
+priv fn reel(how: core.Join) -> core.Reel {
+    let r = core.Reel.new()
+    r.cut("red", .Hook, 1.0)
+    r.join("blue", .Cta, 2.0, how, 0.5)
+    r
+}
+priv fn frame(how: core.Join, t: f32) -> Shot needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let b = Board.new(square(), t, core.Controls.new(), true, kit()?)
+    b.play(reel(how)) { mut b, s =>
+        b.fill(b.frame, 0.0, hex(if s.name == "red" { 0xff0000 } else { 0x0000ff }))
+        b.claim(core.rect(100.0, 100.0, 10.0, 10.0), As { role: .Product, text: "${s.name} ${b.t}" })
+    }
+    let k = Kit.new()
+    b.finish(mut k)
+}
+test "every join begins with the old scene, ends with the new one and marks both as busy between" { provide { std.sys.Host } {
+    let all: Vec<core.Join> = [.Dissolve, .Dip { color: 0 }, .Push { x: -1.0, y: 0.0 }, .Cover { x: 0.0, y: -1.0 }, .Wipe { x: 1.0, y: 0.0 }, .Iris { x: 0.5, y: 0.5 }, .Zoom, .Whip { x: -1.0, y: 0.0 }]
+    for j in all {
+        let (from, mid, to) = (frame(j, 0.99)?, frame(j, 1.25)?, frame(j, 1.5)?)
+        assert pixel(from, 200, 200) == (255, 0, 0) && pixel(to, 200, 200) == (0, 0, 255)
+        assert !from.marks[0].busy && !to.marks[0].busy
+        for m in mid.marks { assert m.busy }
+        assert to.marks[0].text == "blue 0.5"
+        // The canvas is white under the scenes, and no join may let it show.
+        for (x, y) in [(1u32, 1u32), (398, 1), (1, 398), (398, 398), (200, 200)] { let (r, g, b) = pixel(mid, x, y); assert g < 60 && r.to_u32() + b.to_u32() < 300 }
+    }
+} }
+test "a push has both scenes side by side" { provide { std.sys.Host } {
+    let s = frame(.Push { x: -1.0, y: 0.0 }, 1.25)?
+    assert pixel(s, 100, 200) == (255, 0, 0) && pixel(s, 300, 200) == (0, 0, 255) && s.marks.len() == 2
+} }
+test "a camera puts what it looks at in the middle" { provide { std.sys.Host } {
+    let b = blank()?
+    let r = core.rect(300.0, 300.0, 40.0, 40.0)
+    let c = b.close_on(r, 0.5)
+    assert near(c.zoom, 5.0, 0.001)
+    b.through(c, 1.0) { mut b => b.claim(r, As { role: .Product, text: "x" }) }
+    assert near(b.marks[0].box.l, 100.0, 0.01) && near(b.marks[0].box.b, 300.0, 0.01)
+    let half = b.still_camera().toward(c, 0.5)
+    assert half.zoom > 2.2 && half.zoom < 2.3 && b.still_camera().toward(c, 1.0) == c
+} }
+test "words that arrive are one mark, whole once all of them stand" { provide { std.sys.Host } {
+    let all: Vec<Enter> = [.Fade, .Rise, .Drop, .Left, .Right, .Mask, .Pop, .Slam, .Focus, .Type]
+    for how in all {
+        let k = Kinetic { how, each: 0.1, over: 0.3 }
+        for t in [0.0f32, 1.15, 2.0, 5.2] {
+            let b = Board.new(square(), t, core.Controls.new(), true, kit()?)
+            b.fill(b.frame, 0.0, hex(0xffffff))
+            let s = b.set(Type { face: "sans" }, "Three small words", 30.0, b.safe)
+            b.arrive(.Headline, s, hex(0x000000), 1.0, Kinetic { gone: 5.0, ..k })
+            if t == 0.0 || t == 5.2 { assert b.marks.is_empty() } else { assert b.marks.len() == 1 }
+            if t == 2.0 { assert near(b.marks[0].box.r, s.box.r, 0.01) && b.marks[0].contrast > 20.0 && b.marks[0].cut == 0.0 }
+        }
+    }
+} }
+test "a tilt brings one side nearer" { provide { std.sys.Host } {
+    let b = blank()?
+    b.group(Pose { yaw: 40.0, cx: 200.0, cy: 200.0, lens: 600.0 }) { mut b =>
+        b.claim(core.rect(100.0, 100.0, 1.0, 200.0), As { role: .Product, text: "left" })
+        b.claim(core.rect(299.0, 100.0, 1.0, 200.0), As { role: .Product, text: "right" })
+    }
+    let (l, r) = (b.marks[0].box, b.marks[1].box)
+    assert l.h() > 200.0 && r.h() < 200.0 && l.l > 100.0 - 1.0 && r.r < 300.0
+} }
+test "a pen stops where it is told" { provide { std.sys.Host } {
+    let b = blank()?
+    b.fill(b.frame, 0.0, hex(0xffffff))
+    b.trace("M0 5H10", 10.0, 10.0, core.rect(100.0, 100.0, 200.0, 200.0), 10.0, hex(0x000000), 0.25, 0.5)
+    b.plot([(0.0, 300.0), (200.0, 300.0), (400.0, 300.0)], true, 6.0, hex(0xff0000), 0.5)
+    let k = Kit.new()
+    let s = b.finish(mut k)
+    assert pixel(s, 120, 200) == (255, 255, 255) && pixel(s, 175, 200) == (0, 0, 0) && pixel(s, 230, 200) == (255, 255, 255)
+    assert pixel(s, 100, 300) == (255, 0, 0) && pixel(s, 300, 300) == (255, 255, 255)
+} }
+priv struct Slide {}
+impl Art for Slide {
+    fn controls(_: Slide, mut _c: core.Controls) {}
+    fn draw(_: Slide, mut b: Board) {
+        b.fill(b.frame, 0.0, hex(0x000000))
+        b.fill(core.rect(core.clamp01(b.t) * 100.0, 100.0, 100.0, 100.0), 0.0, hex(0xffffff))
+    }
+}
+test "an open shutter smears what moves and leaves the rest alone" { provide { std.sys.Host } {
+    let k = kit()?
+    let c = core.Controls.new()
+    let moving = expose(Slide {}, square(), 0.2, 0.2, c, mut k)
+    let edge = pixel(moving, 30, 150).0
+    assert edge > 100 && edge < 254 && pixel(moving, 80, 150).0 == 255 && pixel(moving, 300, 150).0 == 0
+    assert expose(Slide {}, square(), 2.0, 0.2, c, mut k).rgba == shoot(Slide {}, square(), 2.0, c, false, mut k).rgba
+} }
+test "a caption stands at the foot of its room while it is spoken" { provide { std.sys.Host } {
+    let all = [core.caption(1.0, 3.0, "Said out loud and read along")]
+    for (t, n) in [(0.5f32, 0u64), (2.0, 1), (3.0, 0)] {
+        let b = Board.new(square(), t, core.Controls.new(), true, kit()?)
+        b.captions(all, Type { face: "sans" }, 30.0, b.safe, hex(0x999999), hex(0x000000))
+        assert b.marks.len() == n
+        if n == 1 { assert near(b.marks[0].box.b, b.safe.b, 0.01) && b.marks[0].box.r <= b.safe.r + 0.5 }
+    }
+} }

@@ -1,0 +1,7 @@
+/// A writing tool answers a line from 1656: one sentence that gets shorter while you read it.
+Package {
+    name: "less_time"
+    entry: "less_time.main"
+    caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Scheduler]
+    deps: [Dep { name: "core" }, Dep { name: "sound" }, Dep { name: "board" }, Dep { name: "host", caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Scheduler] }]
+}

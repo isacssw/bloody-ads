@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# bloody-ads <command> [ad] [options]: builds an ad when its source is newer, then runs the command on it.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+read -r VERSION COMMIT _ < scripts/BLOOD_SHA
+BLOOD="$PWD/.toolchain/blood-$VERSION-${COMMIT:0:9}/bin/blood"
+# Not `exit` inside a pipeline or a substitution: the message has to reach the person.
+die() { echo "bloody-ads: $*" >&2; exit 2; }
+need_blood() { [[ -x "$BLOOD" ]] || die "Blood $VERSION is not here yet; run ./bloody-ads setup"; }
+ads() { for f in ads/*/ad.blood; do d=${f%/ad.blood}; echo "${d#ads/}"; done; }
+
+help() {
+    cat <<'H'
+bloody-ads <command> [ad] [options]
+
+  setup                 the pinned Blood compiler, into .toolchain/ and nowhere else
+  list                  the ads there are
+  init <ad> [--film]    a new ad with nothing on it but its roles (--film: in scenes, with sound)
+  rules                 what the checker asks for
+
+Looking, one ad at a time:
+  contact <ad>          every canvas on one sheet
+  shot <ad>             one canvas: --format 4x5 --at 2.4 --crop x,y,w,h, or --feed --ui as on a phone
+  strip <ad>            the film at a glance
+  story <ad>            the film scene by scene
+  sound <ad>            the soundtrack as a WAV
+
+Proving and shipping, one ad or, with none named, all of them:
+  check [ad]            types, then every canvas, the film and its sound against the rules (--json for one)
+  render [ad]           PNGs and H.264 MP4s in out/<ad>/, judged or not
+  verify [ad]           check, then everything twice: the same bytes, or it fails
+  probe [ad]            what ffprobe says about the rendered MP4s
+  proof [ad]            all the sheets for a review
+  test                  the tests of every package, vendored ones included
+  lint                  Blood's linter over the engine and the ads
+
+Copy, prices and colours need no compiling: params <ad>, --set name="value", save <take>, --take <take>.
+help <ad> lists every option.
+H
+}
+
+# Builds the ad if it has to be, and says where it is.
+build() {
+    local bin="build/$1"
+    if [[ ! -x "$bin" || -n "$(find src vendor "ads/$1" workspace.blood scripts/BLOOD_SHA \( -name '*.blood' -o -name BLOOD_SHA \) -newer "$bin" -print -quit)" ]]; then
+        mkdir -p build
+        "$BLOOD" build "ads/$1" -o "$bin" --release > "build/$1.log" 2>&1 || { cat "build/$1.log" >&2; exit 2; }
+    fi
+}
+
+CMD="${1:-help}"; [[ $# -eq 0 ]] || shift
+AD=""; if [[ $# -gt 0 && "$1" != --* ]]; then AD="$1"; shift; fi
+
+case "$CMD" in
+    -h | --help) help; exit 0 ;;
+    help) [[ -n "$AD" ]] || { help; exit 0; } ;;
+    setup) exec scripts/setup ;;
+    test) exec scripts/test ;;
+    lint) need_blood; exec scripts/lint ;;
+    list)
+        for ad in $(ads); do printf '%s\n    %s\n' "$ad" "$(sed -n 's/^ *idea: "\(.*\)"$/\1/p' "ads/$ad/ad.blood")"; done
+        exit 0 ;;
+    rules)
+        sed -n 's/^ *("\([a-z-]*\)", "\(.*\)")$/\1|\2/p' src/check/rules.blood | awk -F'|' '{printf "%-16s %s\n", $1, $2}'
+        exit 0 ;;
+    init)
+        [[ "$AD" =~ ^[a-z][a-z0-9_]*$ ]] || die "a name is small letters, figures and _"
+        [[ ! -e "ads/$AD" && ! -e "src/$AD" && ! -e "vendor/$AD" ]] || die "the name \"$AD\" is taken"
+        [[ "$AD" != std ]] || die "std is Blood's own name"
+        case "$*" in "") KIND=ad ;; --film) KIND=film ;; *) die "init takes --film and nothing else, got \"$*\"" ;; esac
+        need_blood
+        mkdir -p "ads/$AD/assets"
+        sed "s/NAME/$AD/g" scripts/blank/package.blood.txt > "ads/$AD/package.blood"
+        sed "s/NAME/$AD/g" "scripts/blank/$KIND.blood.txt" > "ads/$AD/ad.blood"
+        # A name that Blood keeps for itself would stop every other ad from building.
+        if ! (build "$AD") > /dev/null 2>&1; then
+            rm -rf "ads/$AD"
+            [[ ! -s "build/$AD.log" ]] || head -5 "build/$AD.log" >&2
+            die "a blank called \"$AD\" does not build; choose another name"
+        fi
+        echo "ads/$AD/ad.blood is yours; then: ./bloody-ads contact $AD"
+        exit 0 ;;
+    contact | shot | strip | story | sound | params | save) [[ -n "$AD" ]] || die "$CMD wants an ad; there are: $(ads | tr '\n' ' ')" ;;
+    check | render | verify | probe | proof) ;;
+    *) die "no command \"$CMD\"; try ./bloody-ads help" ;;
+esac
+
+need_blood
+[[ -z "$AD" || -f "ads/$AD/ad.blood" ]] || die "no ad \"$AD\"; there are: $(ads | tr '\n' ' ')"
+if [[ "$CMD" == check && " $* " != *" --json "* ]]; then "$BLOOD" check || exit 2; fi
+if [[ -n "$AD" ]]; then build "$AD"; exec "build/$AD" "$CMD" "$@"; fi
+CODE=0
+for ad in $(ads); do
+    build "$ad"
+    "build/$ad" "$CMD" "$@" || { n=$?; [[ $CODE -ge $n ]] || CODE=$n; }
+done
+exit $CODE

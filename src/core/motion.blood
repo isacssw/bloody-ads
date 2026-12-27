@@ -1,0 +1,86 @@
+/// Time as a value. An ad asks where it is at second `t`; nothing remembers the frame before.
+namespace core
+
+pub fn clamp01(x: f32) -> f32 { std.num.min(1.0, std.num.max(0.0, x)) }
+pub fn mix(a: f32, b: f32, k: f32) -> f32 { a + (b - a) * k }
+
+@derive(Copy, Eq, Show)
+pub enum Ease { Linear, In, Out, InOut, Expo, Back }
+/// Bends 0..1; `Back` overshoots a little before it lands.
+pub fn Ease.bend(e: Ease, x: f32) -> f32 {
+    let u = clamp01(x)
+    let v = 1.0 - u
+    match e {
+        .Linear => u
+        .In => u * u * u
+        .Out => 1.0 - v * v * v
+        .InOut => if u < 0.5 { 4.0 * u * u * u } else { 1.0 - 4.0 * v * v * v }
+        .Expo => if u >= 1.0 { 1.0 } else { (1.0 - std.f32.exp2(-10.0 * u)) / 0.999_023_4 }
+        .Back => 1.0 - v * v * v * 2.70158 + v * v * 1.70158
+    }
+}
+
+/// From one second to another.
+@derive(Copy, Eq, Show)
+pub struct Span { pub from: f32, pub to: f32 }
+pub fn span(from: f32, to: f32) -> Span { Span { from, to } }
+pub fn Span.length(s: Span) -> f32 { s.to - s.from }
+/// 0 before it, 1 after it, and in between how much has passed.
+pub fn Span.at(s: Span, t: f32) -> f32 { if s.to <= s.from { if t >= s.to { 1.0 } else { 0.0 } } else { clamp01((t - s.from) / (s.to - s.from)) } }
+pub fn Span.eased(s: Span, t: f32, e: Ease) -> f32 { e.bend(s.at(t)) }
+pub fn Span.holds(s: Span, t: f32) -> bool { t >= s.from && t < s.to }
+/// The same span for the `i`-th of several things that follow each other `each` seconds apart.
+pub fn Span.after(s: Span, i: u64, each: f32) -> Span { let d = i.to_f32() * each; Span { from: s.from + d, to: s.to + d } }
+
+/// A spring let go at 0 that settles on 1: `hz` swings a second, `damping` 1 for none too many.
+pub fn spring(t: f32, hz: f32, damping: f32) -> f32 {
+    if t <= 0.0 { return 0.0 }
+    let w = 2.0 * std.f32.PI * hz
+    let z = std.num.min(damping, 0.999)
+    let d = w * std.f32.sqrt(1.0 - z * z)
+    1.0 - std.f32.exp(- z * w * t) * (std.f32.cos(d * t) + z * w / d * std.f32.sin(d * t))
+}
+
+/// The three acts of a short ad: what stops the thumb, what is said, and how it ends.
+@derive(Copy, Eq, Show)
+pub struct Acts { pub hook: Span, pub hold: Span, pub out: Span }
+pub fn acts(seconds: f32, hook: f32, out: f32) -> Acts {
+    Acts { hook: span(0.0, hook), hold: span(hook, seconds - out), out: span(seconds - out, seconds) }
+}
+/// The second of beat `n`, counted from 0, so cuts can sit on a grid that sound can share later.
+pub fn beat(bpm: f32, n: f32) -> f32 { n * 60.0 / bpm }
+
+/// A value at a second, and how it is reached from the one before.
+@derive(Copy, Eq, Show)
+pub struct Key { pub t: f32, pub v: f32, pub ease: Ease }
+pub fn key(t: f32, v: f32, ease: Ease) -> Key { Key { t, v, ease } }
+/// The value at second `t` along keys in order of time; the first and the last hold beyond their ends.
+pub fn along(keys: [Key], t: f32) -> f32 {
+    if keys.len() == 0 { return 0.0 }
+    let v = keys[0].v
+    for i in 1..keys.len() { if t > keys[i - 1].t { v = mix(keys[i - 1].v, keys[i].v, span(keys[i - 1].t, keys[i].t).eased(t, keys[i].ease)) } }
+    v
+}
+/// 0 before `from`, 1 while it lasts, 0 after `to`, with `rise` and `fall` seconds at the ends.
+pub fn swell(t: f32, from: f32, to: f32, rise: f32, fall: f32) -> f32 {
+    std.num.min(span(from, from + rise).eased(t, .InOut), 1.0 - span(to - fall, to).eased(t, .InOut))
+}
+
+@overflow(wrap)
+priv fn chance(seed: u32, i: i32) -> f32 {
+    let h = seed * 0x9e3779b1 + (i + 100_000).to_u32() * 0x85ebca77
+    h = (h ^ (h >> 15)) * 0xc2b2ae3d
+    h = (h ^ (h >> 13)) * 0x27d4eb2f
+    ((h ^ (h >> 16)) >> 8).to_f32() / 8_388_608.0 - 1.0
+}
+/// A hand that is never quite still: -1..1, smooth, about `hz` changes a second, the same for the same
+/// seed. Give x and y seeds of their own.
+pub fn wander(t: f32, hz: f32, seed: u32) -> f32 {
+    let x = t * hz
+    let i = std.f32.floor(x)
+    let k = x - i
+    let n = i.to_i32()
+    mix(chance(seed, n), chance(seed, n + 1), k * k * (3.0 - 2.0 * k))
+}
+/// A number from 0 to 1 that belongs to `seed`, for scattering things.
+pub fn dice(seed: u32) -> f32 { chance(seed, 7) * 0.5 + 0.5 }

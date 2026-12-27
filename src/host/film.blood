@@ -1,0 +1,115 @@
+/// Frames drawn side by side and handed on in order, with their sound, to ffmpeg.
+namespace host
+
+/// Results do not depend on how many there are.
+priv const WORKERS: u64 = 10
+
+struct Worker { kit: board.Kit, shot: Option<board.Shot> }
+fn workers(s: Stuff) -> Vec<Worker> fails { Stop } {
+    let out: Vec<Worker> = []
+    for _ in 0..WORKERS {
+        let kit = try { kit_of(s)? } catch { board.Error { detail } => fail Stop { detail } }
+        out.push(Worker { kit: move kit, shot: .None })
+    }
+    out
+}
+fn frames_in(m: board.Motion) -> u64 { std.f32.round(m.seconds * m.fps.to_f32()).to_u64() }
+/// How long the shutter is open, in seconds.
+fn open_for(m: Option<board.Motion>) -> f32 { if m is .Some(x) { x.shutter / x.fps.to_f32() } else { 0.0 } }
+
+/// Draws every frame and gives each to `take`, in order, until it says no.
+fn each_frame<A: board.Art + std.Shareable>(art: A, controls: core.Controls, f: core.Format, m: board.Motion, mut team: Vec<Worker>, take: (board.Shot) -> bool) needs { std.tasks.Tasks } {
+    let n = frames_in(m)
+    let from: u64 = 0
+    while from < n {
+        std.tasks.par_for_chunks_mut(mut team[..], 1) { i, mut chunk =>
+            let at = from + i
+            if at < n { chunk[0].shot = .Some(board.expose(art, f, at.to_f32() / m.fps.to_f32(), open_for(.Some(m)), controls, mut chunk[0].kit)) }
+        }
+        for i in 0..team.len() { if from + i < n { if team[i].shot is .Some(s) { if !take(s) { return } } } }
+        from += team.len()
+    }
+}
+
+/// The soundtrack of an ad, or silence as long as the film when it has none or is asked to be mute.
+struct Heard { mix: sound.Mix, master: sound.Master }
+fn soundtrack<A: board.Art>(art: A, ad: board.Ad, c: core.Controls, mute: bool) -> Heard needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let seconds: f32 = if ad.runs() is .Some(m) { m.seconds } else { 0.0 }
+    let mix = sound.Mix.new(seconds, sounds(ad)?)
+    if !mute { A.score(art, c, mut mix) }
+    let master = mix.master()
+    Heard { mix: move mix, master: move master }
+}
+
+/// What came of encoding: a hash for every frame drawn, and how often the picture flashes at its worst.
+struct Coded { frames: Vec<str>, flashes: u64 }
+/// How light a frame is on the whole, 0..1, from every 61st pixel.
+priv fn light_of(s: board.Shot) -> f32 {
+    let sum: f32 = 0.0
+    let n: f32 = 0.0
+    let i: u64 = 0
+    while i < s.rgba.len() {
+        sum += 0.2126 * s.rgba[i].to_f32() + 0.7152 * s.rgba[i + 1].to_f32() + 0.0722 * s.rgba[i + 2].to_f32()
+        n += 1.0
+        i += 244
+    }
+    std.f32.pow(sum / n / 255.0, 2.2)
+}
+/// H.264 with AAC that every platform and player takes, its colour tagged as what it is. A film without
+/// sound carries a silent track, since some placements refuse a file with none.
+fn encode<A: board.Art + std.Shareable>(art: A, controls: core.Controls, f: core.Format, m: board.Motion, wav: [u8], mut team: Vec<Worker>, to: str) -> Coded needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process } fails { Stop } {
+    let c = std.sys.command("ffmpeg")
+    let track = "$to.wav"
+    write(track, wav)?
+    for a in "-y -hide_banner -loglevel error -f rawvideo -pix_fmt rgba -s ${f.w}x${f.h} -r ${m.fps} -i -".split(" ") { c.args.push(a.clone()) }
+    c.args.push("-i")
+    c.args.push(track.clone())
+    // The number of threads is fixed, because x264 writes other bytes for another number.
+    let args = "-map 0:v:0 -map 1:a:0 -vf scale=in_range=pc:out_range=tv:out_color_matrix=bt709:flags=accurate_rnd+full_chroma_int,format=yuv420p -c:v libx264 -threads 8 -profile:v high -preset slow -crf 15 -aq-mode 3 -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv -c:a aac -b:a 192k -ar 48000 -ac 2 -map_metadata -1 -fflags +bitexact -flags:v +bitexact -flags:a +bitexact -movflags +faststart"
+    for a in args.split(" ") { c.args.push(a.clone()) }
+    // Under another name until it is whole, so that a render that is stopped leaves the last one alone.
+    let part = "$to.part.mp4"
+    c.args.push(part.clone())
+    let hashes: Vec<str> = []
+    let light: Vec<f32> = []
+    let bad = false
+    try {
+        let ff = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Inherit, own_group: false, reset_sigpipe: true })?
+        each_frame(art, controls, f, m, mut team) { s =>
+            hashes.push(hash_of(s.rgba))
+            light.push(light_of(s))
+            bad = (try ff.write_all(s.rgba)) is .Err(_)
+            !bad
+        }
+        ff.close_stdin()
+        let done = ff.close()?
+        match done.status { .Code { code } => if code != 0 { bad = true }, _ => bad = true }
+    } catch { std.sys.IoError { kind, .. } => fail Stop { detail: "ffmpeg: ${kind.message()}; it is needed for film (brew install ffmpeg)" } }
+    let _ = try std.sys.Fs.remove(track)
+    if bad { fail Stop { detail: "ffmpeg failed on $to; its message is above" } }
+    probed(f, m, part)?
+    rename(part, to)?
+    Coded { frames: move hashes, flashes: check.flashes(light, m.fps) }
+}
+
+/// Asks ffprobe whether the file is what was meant: H.264 High in yuv420p, this size, this rate, every
+/// frame, and a stereo AAC track as long as the picture. Gives back what it is in one line.
+fn probed(f: core.Format, m: board.Motion, path: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Stop } {
+    if !there(path) { fail Stop { detail: "$path is not there; render it first" } }
+    let c = std.sys.command("ffprobe")
+    for a in ["-v", "error", "-show_entries", "stream=codec_name,profile,pix_fmt,width,height,r_frame_rate,nb_frames,sample_rate,channels,duration", "-of", "default=noprint_wrappers=1", path.clone()] { c.args.push(a.clone()) }
+    let text = try { std.sys.Process.run(c)?.stdout } catch {
+        std.sys.IoError { kind, .. } => fail Stop { detail: "ffprobe: ${kind.message()}; it comes with ffmpeg" }
+        std.sys.Nonzero { .. } => fail Stop { detail: "ffprobe cannot read $path" }
+    }
+    let lines = text.lines()
+    for want in ["codec_name=h264", "profile=High", "pix_fmt=yuv420p", "width=${f.w}", "height=${f.h}", "r_frame_rate=${m.fps}/1", "nb_frames=${frames_in(m)}", "codec_name=aac", "sample_rate=48000", "channels=2"] {
+        if !lines.contains(want) { fail Stop { detail: "$path is not what was meant: ffprobe does not say $want\n$text" } }
+    }
+    for l in lines {
+        if !l.starts_with("duration=") { continue }
+        let long = (try std.num.parse_f32(l[9..])).ok() ?? 0.0
+        if std.f32.abs(long - m.seconds) > 0.05 { fail Stop { detail: "$path is not what was meant: a track of $long s in a film of ${m.seconds} s" } }
+    }
+    "h264 High yuv420p ${f.w}x${f.h} ${m.fps} fps, ${frames_in(m)} frames, aac stereo 48 kHz"
+}

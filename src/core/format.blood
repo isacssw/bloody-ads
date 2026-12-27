@@ -1,0 +1,66 @@
+/// The canvases, and what platforms lay over them. Every number says where it comes from.
+namespace core
+
+@derive(Copy, Eq, Show)
+pub enum Shape { Tall, Portrait, Square, Wide, Link }
+
+/// Margins that must stay free of words, in pixels of the format's own size.
+@derive(Copy, Show)
+pub struct Margins { pub top: f32, pub right: f32, pub bottom: f32, pub left: f32 }
+
+@derive(Show)
+pub struct Format {
+    pub name: str
+    pub w: u32
+    pub h: u32
+    pub shape: Shape
+    pub safe: Margins
+}
+
+/// One placement's margins at 1080 x 1920, and how well we know them.
+pub struct Placement { pub name: str, pub safe: Margins, pub basis: str, pub source: str }
+pub fn placements() -> Vec<Placement> {
+    [
+        Placement { name: "Meta Reels", safe: Margins { top: 270.0, right: 65.0, bottom: 672.0, left: 65.0 }, basis: "reported", source: "https://www.lilachbullock.com/instagram-reels-safe-zone/" }
+        Placement { name: "TikTok in-feed", safe: Margins { top: 240.0, right: 120.0, bottom: 660.0, left: 120.0 }, basis: "reported", source: "https://www.socialync.io/tools/safe-zones/tiktok" }
+        Placement { name: "YouTube Shorts", safe: Margins { top: 288.0, right: 192.0, bottom: 672.0, left: 48.0 }, basis: "reported", source: "https://support.google.com/google-ads/answer/16041697?hl=en" }
+    ]
+}
+/// The strictest edge of every placement, so one tall file runs anywhere.
+pub fn strictest() -> Margins {
+    let m = Margins { top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 }
+    for p in placements() {
+        m = Margins { top: std.num.max(m.top, p.safe.top), right: std.num.max(m.right, p.safe.right), bottom: std.num.max(m.bottom, p.safe.bottom), left: std.num.max(m.left, p.safe.left) }
+    }
+    m
+}
+priv fn even(m: f32) -> Margins { Margins { top: m, right: m, bottom: m, left: m } }
+/// Every canvas there is. The first three are drawn for every ad; an ad asks for the last two.
+pub fn formats() -> Vec<Format> {
+    [
+        Format { name: "9x16", w: 1080, h: 1920, shape: .Tall, safe: strictest() }
+        Format { name: "4x5", w: 1080, h: 1350, shape: .Portrait, safe: even(72.0) }
+        Format { name: "1x1", w: 1080, h: 1080, shape: .Square, safe: even(72.0) }
+        Format { name: "16x9", w: 1920, h: 1080, shape: .Wide, safe: even(96.0) }
+        Format { name: "1.91x1", w: 1200, h: 628, shape: .Link, safe: even(48.0) }
+    ]
+}
+pub fn format_named(name: str) -> Option<Format> {
+    for f in formats() { if f.name == name { return .Some(f.clone()) } }
+    .None
+}
+
+/// One decision, an answer for each shape. What is left out follows its neighbour: `portrait` and
+/// `square` follow each other, `wide` follows `square`, `link` follows `wide`.
+@derive(Copy)
+pub struct Per { pub tall: f32, pub portrait: f32, pub square: f32, pub wide: f32 = std.f32.NAN, pub link: f32 = std.f32.NAN }
+pub fn Per.of(p: Per, s: Shape) -> f32 {
+    let wide = if std.f32.is_nan(p.wide) { p.square } else { p.wide }
+    match s {
+        .Tall => p.tall
+        .Portrait => p.portrait
+        .Square => p.square
+        .Wide => wide
+        .Link => if std.f32.is_nan(p.link) { wide } else { p.link }
+    }
+}

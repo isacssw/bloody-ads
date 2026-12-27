@@ -1,0 +1,36 @@
+/// Regions, and how to divide them. The order of the code is the priority: place what matters, measure
+/// it, and give the rest what remains.
+namespace core
+
+@derive(Copy, Eq, Show)
+pub struct Rect { pub l: f32, pub t: f32, pub r: f32, pub b: f32 }
+
+pub fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect { Rect { l: x, t: y, r: x + w, b: y + h } }
+pub fn Rect.w(r: Rect) -> f32 { r.r - r.l }
+pub fn Rect.h(r: Rect) -> f32 { r.b - r.t }
+pub fn Rect.cx(r: Rect) -> f32 { (r.l + r.r) * 0.5 }
+pub fn Rect.cy(r: Rect) -> f32 { (r.t + r.b) * 0.5 }
+pub fn Rect.is_empty(r: Rect) -> bool { r.r <= r.l || r.b <= r.t }
+pub fn Rect.moved(r: Rect, x: f32, y: f32) -> Rect { Rect { l: r.l + x, t: r.t + y, r: r.r + x, b: r.b + y } }
+/// Smaller by `x` at both sides and `y` at top and bottom; negative numbers make it larger.
+pub fn Rect.inset(r: Rect, x: f32, y: f32) -> Rect { Rect { l: r.l + x, t: r.t + y, r: r.r - x, b: r.b - y } }
+/// What was taken from the left, and what is left of it.
+pub fn Rect.cut_left(r: Rect, by: f32) -> (Rect, Rect) { (Rect { r: r.l + by, ..r }, Rect { l: r.l + by, ..r }) }
+/// What was taken from the right, and what is left of it.
+pub fn Rect.cut_right(r: Rect, by: f32) -> (Rect, Rect) { (Rect { l: r.r - by, ..r }, Rect { r: r.r - by, ..r }) }
+/// What was taken from the top, and what is left of it.
+pub fn Rect.cut_top(r: Rect, by: f32) -> (Rect, Rect) { (Rect { b: r.t + by, ..r }, Rect { t: r.t + by, ..r }) }
+/// What was taken from the bottom, and what is left of it.
+pub fn Rect.cut_bottom(r: Rect, by: f32) -> (Rect, Rect) { (Rect { t: r.b - by, ..r }, Rect { b: r.b - by, ..r }) }
+/// A `w` by `h` box inside, placed by fractions of the room that is over: 0, 0 is top left, 1, 1 bottom right.
+pub fn Rect.anchor(r: Rect, w: f32, h: f32, x: f32, y: f32) -> Rect { rect(r.l + (r.w() - w) * x, r.t + (r.h() - h) * y, w, h) }
+pub fn Rect.join(a: Rect, b: Rect) -> Rect {
+    if a.is_empty() { return b }
+    if b.is_empty() { return a }
+    Rect { l: std.num.min(a.l, b.l), t: std.num.min(a.t, b.t), r: std.num.max(a.r, b.r), b: std.num.max(a.b, b.b) }
+}
+pub fn Rect.meet(a: Rect, b: Rect) -> Rect { Rect { l: std.num.max(a.l, b.l), t: std.num.max(a.t, b.t), r: std.num.min(a.r, b.r), b: std.num.min(a.b, b.b) } }
+pub fn Rect.touches(a: Rect, b: Rect) -> bool { !a.meet(b).is_empty() }
+pub fn Rect.holds(o: Rect, i: Rect) -> bool { i.l >= o.l && i.t >= o.t && i.r <= o.r && i.b <= o.b }
+/// Between `a` and `b`, `k` of the way.
+pub fn mix_rect(a: Rect, b: Rect, k: f32) -> Rect { Rect { l: mix(a.l, b.l, k), t: mix(a.t, b.t, k), r: mix(a.r, b.r, k), b: mix(a.b, b.b, k) } }

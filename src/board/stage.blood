@@ -1,0 +1,217 @@
+/// What a film adds to a canvas: scenes that take turns, a camera, and words that arrive.
+namespace board
+
+// Scenes
+
+/// Draws the scene of `reel` that is on. `f` draws one scene, whichever it is asked for, and fills the
+/// canvas; inside it `b.t` counts from the beginning of that scene. While one gives way to the next, `f` is
+/// asked for both.
+pub fn Board.play(mut b: Board, reel: core.Reel, f: (mut Board, core.Now) -> ()) {
+    if reel.scenes.is_empty() { return }
+    let t = b.t
+    let i = reel.index(t)
+    let now = reel.now(i, t)
+    if i == 0 || now.enter >= 1.0 { b.t = now.t; f(mut b, now); b.t = t; return }
+    let old = reel.now(i - 1, t)
+    let (w, h) = (b.frame.w(), b.frame.h())
+    let r = b.frame
+    let k = core.Ease.InOut.bend(now.enter)
+    match reel.scenes[i].join {
+        .Cut => { b.t = now.t; f(mut b, now) }
+        .Dissolve => b.joining() { mut b =>
+            b.t = old.t
+            f(mut b, old)
+            b.t = now.t
+            b.group(Pose { alpha: k }) { mut b => f(mut b, now) }
+        }
+        .Dip { color } => b.joining() { mut b =>
+            let first = now.enter < 0.5
+            b.t = if first { old.t } else { now.t }
+            f(mut b, if first { old } else { now })
+            b.fill(r, 0.0, hex(color).fade(1.0 - std.f32.abs(now.enter - 0.5) * 2.0))
+        }
+        .Push { x, y } => b.joining() { mut b =>
+            b.t = old.t
+            b.group(Pose { x: x * k * w, y: y * k * h }) { mut b => b.within(r, 0.0) { mut b => f(mut b, old) } }
+            b.t = now.t
+            b.group(Pose { x: - x * (1.0 - k) * w, y: - y * (1.0 - k) * h }) { mut b => b.within(r, 0.0) { mut b => f(mut b, now) } }
+        }
+        .Cover { x, y } => b.joining() { mut b =>
+            let q = core.Ease.Expo.bend(now.enter)
+            b.t = old.t
+            b.group(Pose { x: x * q * w * 0.28, y: y * q * h * 0.28 }) { mut b => f(mut b, old) }
+            b.fill(r, 0.0, hex(0x000000).fade(q * 0.45))
+            b.t = now.t
+            b.group(Pose { x: - x * (1.0 - q) * w, y: - y * (1.0 - q) * h }) { mut b => b.within(r, 0.0) { mut b => f(mut b, now) } }
+        }
+        .Wipe { x, y } => b.joining() { mut b =>
+            b.t = old.t
+            f(mut b, old)
+            b.t = now.t
+            let open = core.Rect {
+                l: if x < 0.0 { w * (1.0 - k) } else { 0.0 }, r: if x > 0.0 { w * k } else { w }
+                t: if y < 0.0 { h * (1.0 - k) } else { 0.0 }, b: if y > 0.0 { h * k } else { h }
+            }
+            b.within(open, 0.0) { mut b => f(mut b, now) }
+        }
+        .Iris { x, y } => b.joining() { mut b =>
+            b.t = old.t
+            f(mut b, old)
+            b.t = now.t
+            let (cx, cy) = (w * x, h * y)
+            // As far as the corner that is farthest away.
+            let (dx, dy) = (std.num.max(cx, w - cx), std.num.max(cy, h - cy))
+            let q = std.f32.sqrt(dx * dx + dy * dy) * k + 0.5
+            b.within(core.rect(cx - q, cy - q, q * 2.0, q * 2.0), q) { mut b => f(mut b, now) }
+        }
+        .Zoom => b.joining() { mut b =>
+            let (cx, cy) = (r.cx(), r.cy())
+            b.t = now.t
+            // It comes back from too large, never too small: around a small one the bare canvas would show.
+            b.group(Pose { scale: core.mix(1.22, 1.0, core.Ease.Out.bend(now.enter)), cx, cy }) { mut b => f(mut b, now) }
+            b.t = old.t
+            b.group(Pose { scale: 1.0 + 1.1 * k, cx, cy, alpha: 1.0 - core.span(0.25, 0.8).at(now.enter), blur: 14.0 * k }) { mut b => f(mut b, old) }
+        }
+        .Whip { x, y } => b.joining() { mut b =>
+            // Fastest in the middle, and there it leaves the longest streak.
+            let v = 1.0 - std.f32.abs(now.enter - 0.5) * 2.0
+            let (sx, sy) = (std.f32.abs(x) * v * w * 0.055, std.f32.abs(y) * v * h * 0.055)
+            b.group(Pose { smear_x: sx, smear_y: sy }) { mut b =>
+                b.t = old.t
+                b.group(Pose { x: x * k * w, y: y * k * h }) { mut b => b.within(r, 0.0) { mut b => f(mut b, old) } }
+                b.t = now.t
+                b.group(Pose { x: - x * (1.0 - k) * w, y: - y * (1.0 - k) * h }) { mut b => b.within(r, 0.0) { mut b => f(mut b, now) } }
+            }
+        }
+        .Free => b.joining() { mut b =>
+            b.t = old.t
+            f(mut b, old)
+            b.t = now.t
+            f(mut b, now)
+        }
+    }
+    b.t = t
+}
+
+// Camera
+
+/// Where a camera looks: the point `x, y` of the drawing is in the middle of the canvas, `zoom` times as
+/// large, turned by `turn` degrees.
+@derive(Copy, Eq, Show)
+pub struct Camera { pub x: f32, pub y: f32, pub zoom: f32 = 1.0, pub turn: f32 = 0.0 }
+/// A camera that shows the canvas as it is.
+pub fn Board.still_camera(b: Board) -> Camera { Camera { x: b.frame.cx(), y: b.frame.cy() } }
+/// A camera close enough that `r` takes `fill` (0..1) of the canvas, one way or the other.
+pub fn Board.close_on(b: Board, r: core.Rect, fill: f32) -> Camera {
+    Camera { x: r.cx(), y: r.cy(), zoom: std.num.min(b.frame.w() * fill / std.num.max(1.0, r.w()), b.frame.h() * fill / std.num.max(1.0, r.h())) }
+}
+/// From one camera to another. Zoom changes by factors, so a long way in looks as steady as a short one.
+pub fn Camera.toward(a: Camera, z: Camera, k: f32) -> Camera {
+    let zoom = a.zoom * std.f32.pow(z.zoom / a.zoom, k)
+    // The point both cameras agree on stays put, instead of drifting past while the zoom changes.
+    let q = if std.f32.abs(z.zoom - a.zoom) < 0.001 { k } else { (1.0 / a.zoom - 1.0 / zoom) / (1.0 / a.zoom - 1.0 / z.zoom) }
+    Camera { x: core.mix(a.x, z.x, q), y: core.mix(a.y, z.y, q), zoom, turn: core.mix(a.turn, z.turn, k) }
+}
+/// Held in a hand: `far` pixels off at most, a little turned, always the same for the same `seed`.
+pub fn Camera.held(c: Camera, t: f32, far: f32, seed: u32) -> Camera {
+    Camera { x: c.x + core.wander(t, 0.9, seed) * far, y: c.y + core.wander(t, 1.1, seed + 1) * far, turn: c.turn + core.wander(t, 0.7, seed + 2) * far * 0.02, ..c }
+}
+/// Hit by something at second `at`: a jolt of `far` pixels that dies within half a second.
+pub fn Camera.jolted(c: Camera, t: f32, at: f32, far: f32) -> Camera {
+    if t < at { return c }
+    let k = far * std.f32.exp(- (t - at) * 9.0)
+    Camera { x: c.x + k * std.f32.sin((t - at) * 71.0), y: c.y + k * std.f32.cos((t - at) * 83.0), ..c }
+}
+/// Everything `f` draws, as the camera sees it. `depth` 1 moves with the camera, 0 stands still behind it
+/// all, and above 1 lies in front: a few layers at different depths make a space.
+pub fn Board.through(mut b: Board, c: Camera, depth: f32, f: (mut Board) -> ()) {
+    let home = b.still_camera()
+    let zoom = std.f32.pow(c.zoom, depth)
+    b.group(Pose { x: (home.x - c.x) * depth * zoom, y: (home.y - c.y) * depth * zoom, scale: zoom, turn: - c.turn * depth, cx: home.x, cy: home.y }, f)
+}
+
+// Words that arrive
+
+/// How a word, or a letter, comes to stand where it is set.
+@derive(Copy, Eq, Show)
+pub enum Enter {
+    Fade
+    /// From below, and from above.
+    Rise
+    Drop
+    /// From the left, and from the right.
+    Left
+    Right
+    /// Up from behind the line it stands on.
+    Mask
+    /// A little too large at first.
+    Pop
+    /// Down onto the canvas from far too large.
+    Slam
+    Focus
+    /// There from one frame to the next.
+    Type
+}
+@derive(Copy)
+pub struct Kinetic {
+    pub how: Enter = .Rise
+    /// Seconds between one word and the next, and seconds each one takes.
+    pub each: f32 = 0.07
+    pub over: f32 = 0.45
+    pub ease: core.Ease = .Expo
+    /// How far it travels, in ems.
+    pub far: f32 = 0.5
+    /// The second it begins to leave, the way it came, all words at once and quicker.
+    pub gone: f32 = 1.0e9
+}
+/// The second at which all of `s` stands, when it begins at `at`.
+pub fn Kinetic.stands(k: Kinetic, s: Block, at: f32) -> f32 { if s.words.is_empty() { at } else { at + (s.words.len() - 1).to_f32() * k.each + k.over } }
+/// Draws set words as they arrive from second `at` on. They are one mark, and the checker waits until all
+/// of them stand.
+pub fn Board.arrive(mut b: Board, role: Role, s: Block, color: Color, at: f32, k: Kinetic) { b.arrive_by(role, s, at, k, { _ => color }) }
+/// The same with a colour for each word, by its place in the text.
+pub fn Board.arrive_by(mut b: Board, role: Role, s: Block, at: f32, k: Kinetic, color: (u64) -> Color) {
+    let t = b.t
+    let out = 1.0 - core.span(k.gone, k.gone + k.over * 0.6).eased(t, .In)
+    if out <= 0.0 { return }
+    b.mark(role, s.text) { mut b =>
+        for i in 0..s.words.len() {
+            let from = at + i.to_f32() * k.each
+            let x = if k.how == .Type { if t >= from { 1.0 } else { 0.0 } } else { std.num.min(core.span(from, from + k.over).at(t), 1.0) }
+            if x <= 0.0 { continue }
+            let q = if out < 1.0 { out } else { k.ease.bend(x) }
+            let one = s.word(i)
+            let c = color(i)
+            if x >= 1.0 && out >= 1.0 { b.ink(role, one, c); continue }
+            let far = k.far * s.size
+            let w = one.box
+            // Opaque well before it lands, or fast words are never seen.
+            let seen = core.clamp01((if out < 1.0 { out } else { x }) * 2.2)
+            let pose = match k.how {
+                .Fade | .Type => Pose { alpha: if out < 1.0 { out } else { x } }
+                .Rise => Pose { y: far * (1.0 - q), alpha: seen }
+                .Drop => Pose { y: - far * (1.0 - q), alpha: seen }
+                .Left => Pose { x: - far * (1.0 - q), alpha: seen }
+                .Right => Pose { x: far * (1.0 - q), alpha: seen }
+                .Mask => Pose { y: (1.0 - q) * s.size * 1.15 }
+                .Pop => Pose { scale: 0.55 + 0.45 * q, cx: w.cx(), cy: w.cy(), alpha: seen }
+                .Slam => Pose { scale: 1.0 + 1.6 * (1.0 - q), cx: w.cx(), cy: w.cy(), alpha: seen, blur: 10.0 * (1.0 - q) }
+                .Focus => Pose { alpha: seen, blur: s.size * 0.22 * (1.0 - q) }
+            }
+            if k.how == .Mask {
+                // Room for what hangs below the line, and none for what comes up from under it.
+                let slot = core.Rect { l: w.l - s.size * 0.1, t: w.t - s.size * 0.35, r: w.r + s.size * 0.1, b: w.b + s.size * 0.24 }
+                b.within(slot, 0.0) { mut b => b.group(pose) { mut b => b.ink(role, one, c) } }
+            } else { b.group(pose) { mut b => b.ink(role, one, c) } }
+        }
+    }
+}
+/// The caption that is being spoken at `b.t`, set at the foot of `room` in at most two lines, each word in
+/// `on` once it is said and in `off` before that. Nothing when nobody speaks.
+pub fn Board.captions(mut b: Board, all: [core.Caption], ty: Type, size: f32, room: core.Rect, off: Color, on: Color) {
+    let t = b.t
+    let .Some(i) = core.caption_at(all, t) else { return }
+    let s = b.fit(ty, all[i].text, core.Rect { t: room.b - size * 2.6, ..room }, 2, size)
+    let said = all[i].words_said(t)
+    b.ink_by(.Support, s.on(room.b), { n => if n < said { on } else { off } })
+}

@@ -1,0 +1,127 @@
+/// A film as a list of scenes. A scene has a name, a part to play and a length; the reel says which one
+/// is on at a second, how far into it we are, and whether the one before is still leaving.
+namespace core
+
+/// What a scene is for: it stops the thumb, it makes the case, or it says what to do.
+@derive(Copy, Eq, Show)
+pub enum Act { Hook, Body, Cta }
+
+/// How a scene takes over from the one before. `x, y` is the way things travel: `x: -1.0` is to the left.
+@derive(Copy, Eq, Show)
+pub enum Join {
+    Cut
+    Dissolve
+    /// Through a flat colour, such as `0x000000`.
+    Dip { color: u32 }
+    /// Both move together, edge to edge.
+    Push { x: f32, y: f32 }
+    /// The new one slides over the old, which gives way slowly.
+    Cover { x: f32, y: f32 }
+    /// An edge travels across and uncovers the new one where it stands.
+    Wipe { x: f32, y: f32 }
+    /// A circle opens at a point, in fractions of the canvas.
+    Iris { x: f32, y: f32 }
+    /// Into the old one and out in the new.
+    Zoom
+    /// A push too fast to see, smeared along its way.
+    Whip { x: f32, y: f32 }
+    /// Both are drawn, old first. The scenes move themselves by `leave` and `enter`.
+    Free
+}
+
+@derive(Show)
+pub struct Scene {
+    pub name: str
+    pub act: Act
+    /// The second it first shows, and the second the next one does.
+    pub from: f32
+    pub to: f32
+    pub join: Join
+    /// How long the join takes, counted from `from`.
+    pub over: f32
+}
+
+pub struct Reel { pub scenes: Vec<Scene> }
+pub fn Reel.new() -> Reel { Reel { scenes: [] } }
+pub fn Reel.seconds(r: Reel) -> f32 { if r.scenes.is_empty() { 0.0 } else { r.scenes[r.scenes.len() - 1].to } }
+/// The next scene, after a cut.
+pub fn Reel.cut(mut r: Reel, name: str, act: Act, seconds: f32) { r.join(name, act, seconds, .Cut, 0.0) }
+/// The next scene, which takes `over` seconds of its own length to come in.
+pub fn Reel.join(mut r: Reel, name: str, act: Act, seconds: f32, how: Join, over: f32) {
+    let from = r.seconds()
+    r.scenes.push(Scene { name: name.clone(), act, from, to: from + seconds, join: how, over: if r.scenes.is_empty() || how == .Cut { 0.0 } else { over } })
+}
+
+/// One scene at one moment.
+@derive(Show)
+pub struct Now {
+    pub name: str
+    pub index: u64
+    pub act: Act
+    /// Seconds since it first showed.
+    pub t: f32
+    /// Seconds it lasts, not counting how it leaves.
+    pub length: f32
+    /// How far it has come in, and how far it has gone, each 0..1.
+    pub enter: f32
+    pub leave: f32
+}
+/// How much of the scene has passed, 0..1.
+pub fn Now.k(n: Now) -> f32 { if n.length <= 0.0 { 1.0 } else { clamp01(n.t / n.length) } }
+/// Seconds until the next scene begins.
+pub fn Now.left(n: Now) -> f32 { n.length - n.t }
+
+/// The scene that is on at second `t`: the last one that has begun.
+pub fn Reel.index(r: Reel, t: f32) -> u64 {
+    let on: u64 = 0
+    for i in 0..r.scenes.len() { if t >= r.scenes[i].from - 0.000_1 { on = i } }
+    on
+}
+/// Scene `i` as it is at second `t` of the film, also after its end while the next one comes in.
+pub fn Reel.now(r: Reel, i: u64, t: f32) -> Now {
+    let s = r.scenes[i].clone()
+    let leave: f32 = if i + 1 < r.scenes.len() { coming(r.scenes[i + 1], t) } else { 0.0 }
+    Now { name: s.name.clone(), index: i, act: s.act, t: t - s.from, length: s.to - s.from, enter: coming(s, t), leave }
+}
+priv fn coming(s: Scene, t: f32) -> f32 { if s.over <= 0.0 { if t >= s.from - 0.000_1 { 1.0 } else { 0.0 } } else { span(s.from, s.from + s.over).at(t) } }
+/// The second a scene begins, for a sound that has to land on it. No number (NaN) when there is no such
+/// scene, which the checker reports wherever a sound is laid by it.
+pub fn Reel.at(r: Reel, name: str) -> f32 {
+    for s in r.scenes { if s.name == name { return s.from } }
+    std.f32.NAN
+}
+/// From the first second of an act to its last.
+pub fn Reel.act(r: Reel, a: Act) -> Span {
+    let from: f32 = -1.0
+    let to: f32 = 0.0
+    for s in r.scenes {
+        if s.act != a { continue }
+        if from < 0.0 { from = s.from }
+        to = s.to
+    }
+    span(std.num.max(from, 0.0), to)
+}
+
+/// Words that are spoken, and when. `words_said` tells which of them the voice has reached.
+@derive(Show)
+pub struct Caption { pub text: str, pub from: f32, pub to: f32 }
+pub fn caption(from: f32, to: f32, text: str) -> Caption { Caption { text: text.clone(), from, to } }
+/// The caption at second `t`, if any.
+pub fn caption_at(all: [Caption], t: f32) -> Option<u64> {
+    for i in 0..all.len() { if t >= all[i].from && t < all[i].to { return .Some(i) } }
+    .None
+}
+/// How many words have begun by second `t`, giving long words more time than short ones.
+pub fn Caption.words_said(c: Caption, t: f32) -> u64 {
+    let words: Vec<u64> = []
+    let all: f32 = 0.0
+    for w in c.text.split(" ") { if !w.is_empty() { words.push(w.len() + 2); all += (w.len() + 2).to_f32() } }
+    let k = span(c.from, c.to).at(t) * all
+    let run: f32 = 0.0
+    let n: u64 = 0
+    for w in words {
+        if k > run || (n == 0 && t >= c.from) { n += 1 }
+        run += w.to_f32()
+    }
+    n
+}

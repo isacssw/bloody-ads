@@ -1,0 +1,8 @@
+/// The command each ad becomes: it reads files, draws in parallel, lays out review sheets, encodes film
+/// with its sound, asks ffprobe what came of it, and proves that a second run gives the same bytes.
+Package {
+    name: "host"
+    caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Scheduler]
+    test_caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Scheduler]
+    deps: [Dep { name: "core" }, Dep { name: "sound" }, Dep { name: "board" }, Dep { name: "check" }, Dep { name: "pix" }]
+}

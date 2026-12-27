@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Blood's linter over what is ours. Errors and warnings fail; advice about style is counted and passes.
+# vendor/ is left out: it stays as it came.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+read -r VERSION COMMIT _ < scripts/BLOOD_SHA
+BLOOD="$PWD/.toolchain/blood-$VERSION-${COMMIT:0:9}/bin/blood"
+mkdir -p build
+# It ends in 1 for a warning anywhere, vendor/ included, so its findings count here, not its ending.
+"$BLOOD" lint > build/lint.log 2>&1 || grep -q ' warning lint\[' build/lint.log || { cat build/lint.log; exit 1; }
+OURS=$(grep -E '^(src|ads)/|^(core|sound|board|check|host)\.' build/lint.log || true)
+BAD=$(grep -E ' (error|warning) lint\[' <<< "$OURS" || true)
+if [[ -n "$BAD" ]]; then echo "$BAD"; exit 1; fi
+echo "ok: no errors or warnings ($(grep -c ' advice lint\[' <<< "$OURS" || true) pieces of advice in build/lint.log)"

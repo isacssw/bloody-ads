@@ -1,0 +1,69 @@
+/// Say here what happens, scene by scene, and what the viewer concludes.
+namespace NAME
+
+pub struct Ad {}
+priv const BPM: f32 = 100.0
+/// Scenes in whole beats, so that a cut lands on the music. Name them after what happens in them.
+priv fn reel() -> core.Reel {
+    let r = core.Reel.new()
+    r.cut("first", .Hook, core.beat(BPM, 6.0))
+    r.join("second", .Body, core.beat(BPM, 12.0), .Cut, 0.0)
+    r.join("last", .Cta, core.beat(BPM, 7.0), .Cut, 0.0)
+    r
+}
+fn about() -> board.Ad {
+    let r = reel()
+    let end = r.seconds()
+    board.Ad {
+        name: "NAME"
+        idea: "One sentence: what is noticed first, and what it means."
+        faces: [board.FaceFile { name: "text", file: "faces/Figtree.ttf" }]
+        film: .Some(board.Film { reel: move r, poster: end - 0.8 })
+        formats: ["16x9", "9x16"]
+    }
+}
+fn main() { provide { std.sys.Host, std.tasks.PoolTasks } { host.run(Ad {}, about()) } }
+
+priv const INK: u32 = 0x111111
+priv fn text() -> board.Type { board.Type { face: "text", wght: 700.0, track: -0.03, lead: 1.0 } }
+
+impl board.Art for Ad {
+    fn controls(_: Ad, mut c: core.Controls) {
+        c.text("hook", "What is wrong", 6, "The first scene")
+        c.text("body", "What changes it", 6, "The second scene")
+        c.text("headline", "Say one thing", 6, "The last line")
+        c.text("cta", "Do it", 4, "Call to action")
+    }
+
+    // One pulse to cut against, not a soundtrack to keep. Without `score` the track is silent.
+    fn score(_: Ad, _c: core.Controls, mut m: sound.Mix) {
+        let g = sound.Groove { bpm: BPM, bars: 7, root: 48, scale: .Minor }
+        g.parts.push(sound.Part { voice: .Kick, steps: "x...x...x...x..." })
+        m.bed(g.play(), 0.0, 0.0)
+    }
+
+    // Blank sheets with the roles on them, not a layout to keep.
+    fn draw(_: Ad, mut b: board.Board) {
+        b.play(reel()) { mut b, s =>
+            b.fill(b.frame, 0.0, board.hex(0xffffff))
+            match s.name {
+                "first" => line(mut b, "hook")
+                "second" => line(mut b, "body")
+                _ => last(mut b)
+            }
+        }
+    }
+}
+
+priv fn line(mut b: board.Board, name: str) {
+    let set = b.fit(text(), b.say(name), b.safe, 3, 160.0)
+    b.ink(.Headline, set, board.hex(INK))
+}
+priv fn last(mut b: board.Board) {
+    line(mut b, "headline")
+    let s = b.safe
+    let act = b.set(text(), b.say("cta"), 64.0, s)
+    b.ink(.Cta, act.on(s.b), board.hex(INK))
+    let name = b.set(text(), "NAME", 64.0, s)
+    b.ink(.Brand, name.moved(s.r - name.box.r, s.b - name.box.b), board.hex(INK))
+}

@@ -1,0 +1,134 @@
+/// The offer is in the crop: one whole cup, and a second that the edge of the frame cuts exactly in
+/// half. The prices are set at the same proportion. At the end the frame moves over and shows the pair.
+namespace second_half
+
+pub struct Ad {}
+fn about() -> board.Ad {
+    board.Ad {
+        name: "second_half"
+        idea: "Half a cup sticks into the frame; the second one costs half."
+        faces: [board.FaceFile { name: "show", file: "faces/Bricolage.ttf" }, board.FaceFile { name: "name", file: "faces/YoungSerif.ttf" }]
+        pictures: [board.PictureFile { name: "cup", file: "tumbler.png" }]
+        motion: .Some(board.Motion { seconds: 7.5, poster: 4.2 })
+        formats: ["9x16", "4x5", "1x1"]
+    }
+}
+fn main() { provide { std.sys.Host, std.tasks.PoolTasks } { host.run(Ad {}, about()) } }
+
+priv fn show(wdth: f32) -> board.Type { board.Type { face: "show", wght: 800.0, wdth, opsz: 96.0, track: -0.018, lead: 0.9 } }
+
+impl board.Art for Ad {
+    fn controls(_: Ad, mut c: core.Controls) {
+        c.text("first", "The second one’s", 5, "The headline up to the turn")
+        c.text("second", "half price.", 3, "The headline after it")
+        c.text("full", "£32", 1, "Price of the first cup")
+        c.text("half", "£16", 1, "Price of the second")
+        c.text("pair", "Both, £48.", 4, "What the end says")
+        c.text("cta", "Get the pair", 4, "Call to action")
+        c.color("ground", "#f7c52b", "Ground")
+        c.color("ink", "#141f57", "Letters")
+    }
+
+    fn score(_: Ad, _c: core.Controls, mut m: sound.Mix) {
+        let g = sound.Groove { bpm: 112.0, bars: 3, root: 53, scale: .Major, swing: 0.12 }
+        g.parts.push(sound.Part { voice: .Bass, steps: "1--..1-.4--..5-.", octave: -1 })
+        g.parts.push(sound.Part { voice: .Pluck, steps: "..3.5...8.5.6...", gain: -3.0 })
+        g.parts.push(sound.Part { voice: .Kick, steps: "x.......x.......", gain: -5.0 })
+        g.parts.push(sound.Part { voice: .Shaker, steps: "..x...x...x...x.", gain: -6.0 })
+        m.bed(g.play(), 0.27, -4.0)
+        // Set down, slide in, stop dead at the half; one more push that does not help; then the pair.
+        m.hit(sound.impact(), 0.27, -8.0, -0.3)
+        m.hit(sound.whoosh(0.8), 0.9, -6.0, 0.6)
+        m.hit(sound.impact(), 1.62, -11.0, 0.7)
+        m.hit(sound.tick(392.0), 3.16, -12.0, 0.7)
+        m.hit(sound.whoosh(0.8), 4.7, -9.0, 0.0)
+        m.hit(sound.chime([698.46, 880.0, 1046.5], 0.09), 5.3, -9.0, 0.0)
+    }
+
+    fn draw(_: Ad, mut b: board.Board) {
+        let (ground, ink) = (b.tint("ground"), b.tint("ink"))
+        let cup = b.photo("cup")
+        b.ground(b.frame, board.blend(ground, board.hex(0xffffff), 0.22), ground, 0.36, 0.52, b.frame.h() * 0.62)
+        // Keeps the light from showing rings once it is a film.
+        b.grain(0.1)
+
+        // What happens when: the first cup is there, the second slides in and stops at its half.
+        let slide = core.span(0.9, 1.75).eased(b.t, .Expo)
+        let turn = core.span(1.5, 1.95)
+        let over = core.span(4.7, 5.5).eased(b.t, .InOut)
+
+        // Half of a cup is measured from the edge, whatever the canvas.
+        let wide = b.pick(core.Per { tall: 600.0, portrait: 520.0, square: 424.0, wide: 560.0 })
+        let foot = b.pick(core.Per { tall: 1716.0, portrait: 1286.0, square: 1022.0, wide: 1010.0 })
+        let one = b.pick(core.Per { tall: 366.0, portrait: 340.0, square: 272.0, wide: 1230.0 })
+        let (h, edge) = (wide * cup.h / cup.w, b.frame.r)
+
+        // Together they stand in the middle, as large as fits.
+        let k = core.mix(1.0, std.num.min(1.0, b.pick(core.Per { tall: 960.0, portrait: 930.0, square: 960.0, wide: 1100.0 }) / (wide * 2.04)), over)
+        let base = core.mix(foot, b.pick(core.Per { tall: 1500.0, portrait: 1240.0, square: 1022.0, wide: 1010.0 }), over)
+        // The first cup is set down as the ad begins.
+        let drop = core.span(0.0, 0.3).eased(b.t, .In)
+        // The second tries to come in further, and is not let.
+        let push = core.span(2.9, 3.2).eased(b.t, .Out) - core.span(3.28, 3.5).eased(b.t, .InOut)
+        let gap = core.mix(edge - one, wide * k * 1.02, over)
+        let mid = core.mix((one + edge) * 0.5, b.frame.cx(), over)
+        let far = (1.0 - slide) * wide * 0.7 - push * wide * 0.09
+        stand(mut b, cup, mid - gap * 0.5, base, (1.0 - drop) * b.pick(core.Per { tall: 70.0, portrait: 60.0, square: 26.0 }), wide * k, "First cup", false)
+        stand(mut b, cup, mid + gap * 0.5 + far, base, 0.0, wide * k, "Second cup, half in the frame", over < 1.0)
+
+        words(mut b, ink, core.Rect { l: one - wide * 0.5, t: foot - h, r: one + wide * 0.5, b: foot }, edge - wide * 0.5, over, turn)
+    }
+}
+
+/// A cup on the ground, with a shadow that belongs to where it stands.
+priv fn stand(mut b: board.Board, p: board.Photo, x: f32, foot: f32, up: f32, w: f32, what: str, bleed: bool) {
+    let h = w * p.h / p.w
+    let shade = board.hex(0x8a5200)
+    b.pool(core.rect(x - w * 0.30, foot - w * 0.075, w * 0.92, w * 0.13), w * 0.045 + up * 0.3, shade.fade(0.42 - up * 0.003), .Multiply)
+    b.pool(core.rect(x - w * 0.22, foot - w * 0.05, w * 0.44, w * 0.055), w * 0.012 + up * 0.3, shade.fade(0.75 - up * 0.006), .Multiply)
+    b.place(p, core.rect(x - w * 0.5, foot - h - up, w, h), board.As { role: .Product, text: what.clone(), bleed })
+}
+
+priv fn words(mut b: board.Board, ink: board.Color, cup: core.Rect, next: f32, over: f32, turn: core.Span) {
+    let s = b.safe
+    let brand = b.set(board.Type { face: "name", track: -0.02 }, "Kilnby", 58.0, s)
+    b.ink(.Brand, brand, ink)
+
+    // Prices stand over the cups, or between them where the canvas is low.
+    let low = b.is(.Square) || b.is(.Wide)
+    let size = b.pick(core.Per { tall: 104.0, portrait: 102.0, square: 102.0 })
+    let head = core.Rect { t: brand.box.b + 72.0, b: if low { cup.t - 44.0 } else { cup.t - size - 88.0 }, ..s }
+    let (first, second) = (b.say("first"), b.say("second"))
+    let set = b.fit(show(84.0), "$first $second", head, if b.is(.Tall) { 3 } else { 2 }, 230.0)
+    let n = core.words_in(first)
+    if over < 1.0 {
+        b.group(board.Pose { alpha: 1.0 - core.clamp01(over * 3.0) }) { mut b =>
+            b.mark(.Headline, "$first $second") { mut b =>
+                for i in 0..set.words.len() {
+                    // The turn of the headline lands with the cup.
+                    let k = if i < n { 1.0 } else { turn.after(i - n, 0.12).eased(b.t, .Out) }
+                    b.group(board.Pose { alpha: k, x: (1.0 - k) * 60.0 }) { mut b => b.ink(.Headline, set.word(i), ink) }
+                }
+            }
+        }
+    }
+    let pair = b.fit(show(84.0), b.say("pair"), head, 1, 230.0)
+    let came = core.span(0.55, 1.0).eased(over, .Out)
+    b.group(board.Pose { alpha: came, y: (1.0 - came) * 40.0 }) { mut b => b.ink(.Headline, pair, ink) }
+
+    let label = b.set(board.Type { face: "show", wght: 700.0, wdth: 90.0, opsz: 24.0, track: -0.01 }, b.say("cta"), 44.0, s)
+    let pill = core.rect(s.r - label.box.w() - 72.0, s.t - 22.0, label.box.w() + 72.0, 88.0)
+    b.fill(pill, 44.0, ink)
+    b.ink(.Cta, label.centered(pill), board.hex(0xffffff))
+
+    // The second price is set at half the size of the first.
+    let quiet = 1.0 - core.clamp01(over * 3.0)
+    let full = b.set(show(84.0), b.say("full"), size, s)
+    let half = b.set(show(84.0), b.say("half"), size * 0.5, s)
+    b.group(board.Pose { alpha: quiet }) { mut b =>
+        let set = core.span(0.27, 0.5).eased(b.t, .Out)
+        b.group(board.Pose { alpha: set, y: (1.0 - set) * -24.0 }) { mut b => b.ink(.Support, if low { full.moved(cup.r + 14.0 - full.box.l, s.b - full.box.b) } else { full.moved(cup.cx() - full.box.cx(), cup.t - 36.0 - full.box.b) }, ink) }
+        let k = turn.after(1, 0.2).eased(b.t, .Back)
+        b.group(board.Pose { alpha: core.clamp01(k * 2.0) }) { mut b => b.ink(.Support, if low { half.moved(next + 6.0 - half.box.r, s.b - half.box.b) } else { half.moved(s.r - half.box.r, cup.t - 36.0 - half.box.b) }, ink) }
+    }
+}

@@ -1,0 +1,370 @@
+/// The commands of an ad.
+namespace host
+
+priv struct Asked { cmd: str, sets: Vec<(str, str)>, take: str, save: str, format: str, at: f32, feed: bool, ui: bool, json: bool, stills: bool, mute: bool, crop: str, out: str }
+priv fn usage(ad: str) -> str {
+    "bloody-ads <command> $ad [--set name=\"value\"]... [--take name]
+
+  check    [--json]                        judge every canvas, the film and its sound
+  contact                                  every canvas on one sheet
+  shot     [--format 9x16] [--feed] [--ui] [--at 1.5] [--crop x,y,w,h]
+  strip    [--format 9x16]                 the film at a glance, evenly spaced
+  story    [--format 9x16]                 the film scene by scene: how each comes in, how it stands
+  sound                                    the soundtrack as a WAV, with its loudness
+  render   [--format 9x16] [--stills] [--mute]   final PNGs and MP4s, with their hashes; does not judge, `check` does
+  verify                                   check, then draw and encode everything twice and compare
+  probe                                    what ffprobe says about the MP4s in out/
+  proof                                    contact, feed, strip and story of every canvas
+  params                                   what --set may change
+  save <take>                              keep the values of --take and --set as a new take
+
+  --format all   every canvas the ad lists
+  --out dir      where files go (out/$ad)
+"
+}
+priv fn ask(args: Vec<str>) -> Asked fails { Stop } {
+    let a = Asked { cmd: "", sets: [], take: "", save: "", format: "", at: -1.0, feed: false, ui: false, json: false, stills: false, mute: false, crop: "", out: "" }
+    let i: u64 = 0
+    while i < args.len() {
+        let x = args[i].clone()
+        i += 1
+        if x == "--feed" { a.feed = true; continue }
+        if x == "--ui" { a.ui = true; continue }
+        if x == "--json" { a.json = true; continue }
+        if x == "--stills" { a.stills = true; continue }
+        if x == "--mute" { a.mute = true; continue }
+        if !x.starts_with("--") {
+            if a.cmd == "" { a.cmd = x } else if a.cmd == "save" && a.save == "" { a.save = x } else { fail Stop { detail: "one command at a time: \"$x\" is one too many" } }
+            continue
+        }
+        if i >= args.len() { fail Stop { detail: "$x needs a value" } }
+        let v = args[i].clone()
+        i += 1
+        if x == "--set" {
+            let .Some(cut) = (try v.find("=")).ok() else { fail Stop { detail: "--set wants name=value, got \"$v\"" } }
+            a.sets.push(("${v[0..cut]}", unfold(v[(cut + 1)..])))
+        } else if x == "--take" { a.take = v } else if x == "--format" { a.format = v } else if x == "--crop" { a.crop = v } else if x == "--out" { a.out = v } else if x == "--at" {
+            a.at = (try std.num.parse_f32(v)).ok() ?? -1.0
+            if !(a.at >= 0.0 && a.at < 100_000.0) { fail Stop { detail: "--at wants seconds from 0 on, got \"$v\"" } }
+        } else { fail Stop { detail: "unknown option $x" } }
+    }
+    for name in [a.take.clone(), a.save.clone()] {
+        if !std.bytes.of_str(name).all({ c => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' }) { fail Stop { detail: "a take is called by letters, figures, _ and -, not \"$name\"" } }
+    }
+    a
+}
+/// A line break is written `\n` on the command line and in a take.
+priv fn unfold(s: str) -> str { "${s.replace("\\n", "\n")}" }
+priv fn say(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out("$text\n") }
+priv fn ms(from: u64) -> str needs { std.sys.Clock } { "${(std.sys.Clock.now() - from) / 1_000_000} ms" }
+
+/// Runs one ad with the arguments it was started with, and ends the process: 0 for well, 1 for an ad
+/// that does not pass, 2 for a question that cannot be answered.
+pub fn run<A: board.Art + std.Shareable>(art: A, ad: board.Ad) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } {
+    let code: u8 = 2
+    let args = std.os.args()
+    try { code = if go(art, ad, args)? { 0 } else { 1 } } catch { Stop { detail } => std.sys.Stdio.eprintln("bloody-ads ${ad.name}: $detail") }
+    std.sys.Process.exit(code)
+}
+priv fn set_all<A: board.Art + std.Shareable>(art: A, ad: board.Ad, a: Asked) -> core.Controls needs { std.sys.Fs } fails { Stop } {
+    let c = core.Controls.new()
+    board.Art.controls<A>(art, mut c)
+    try {
+        if a.take != "" {
+            let path = "ads/${ad.name}/takes/${a.take}.txt"
+            let text = (try std.text.from_utf8(read(path)?)).ok() ?? fail Stop { detail: "$path is not text" }
+            for line in text.split("\n") {
+                let .Some(cut) = (try line.find("=")).ok() else { continue }
+                c.set(line[0..cut], unfold(line[(cut + 1)..]))?
+            }
+        }
+        for (name, value) in a.sets { c.set(name, value)? }
+    } catch {
+        core.Refused { detail } => fail Stop { detail }
+        Stop { detail } => fail Stop { detail }
+    }
+    c
+}
+priv fn shapes(ad: board.Ad, only: str) -> Vec<core.Format> fails { Stop } {
+    let out: Vec<core.Format> = []
+    if only != "" && only != "all" {
+        out.push(core.format_named(only) ?? fail Stop { detail: "no canvas \"$only\"; there are ${std.text.join([f.name.clone() for f in core.formats()], ", ")}" })
+        return out
+    }
+    for name in ad.formats { out.push(core.format_named(name) ?? fail Stop { detail: "the ad asks for an unknown canvas \"$name\"" }) }
+    out
+}
+
+priv fn go<A: board.Art + std.Shareable>(art: A, ad: board.Ad, args: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { Stop } {
+    let a = ask(args)?
+    if a.cmd == "" || a.cmd == "help" { say(usage(ad.name)); return true }
+    let c = set_all(art, ad, a)?
+    let dir = if a.out == "" { "out/${ad.name}" } else { a.out.clone() }
+    if a.cmd == "params" {
+        for x in c.items {
+            let kind = match x.kind { .Text { words } => "text, at most $words words", .Number { min, max } => "number, $min to $max", .Color => "colour", .Choice { of } => "one of ${std.text.join(of, ", ")}" }
+            say("${x.name} = \"${x.value.replace("\n", "\\n")}\"\n    ${x.help} ($kind)")
+        }
+        return true
+    }
+    let stuff = gather(ad)?
+    if a.cmd == "save" {
+        if a.save == "" { fail Stop { detail: "save wants a name for the take" } }
+        let path = "ads/${ad.name}/takes/${a.save}.txt"
+        // What differs from the ad's own values, wherever it came from.
+        let own = core.Controls.new()
+        board.Art.controls<A>(art, mut own)
+        let text = ""
+        for x in c.items { if own.get(x.name) != .Some(x.value.clone()) { text = "$text${x.name}=${x.value.replace("\n", "\\n")}\n" } }
+        if text == "" { fail Stop { detail: "nothing to save: no value differs from the ad's own; use --set or --take" } }
+        if there(path) && a.take != a.save { fail Stop { detail: "$path is there already; to change it, save with --take ${a.save}" } }
+        if !judge(art, ad, c, stuff, false)? { return false }
+        make_dir("ads/${ad.name}/takes")?
+        write(path, text)?
+        say("saved $path")
+        return true
+    }
+    if a.cmd == "check" { return judge(art, ad, c, stuff, a.json)? }
+    let team = workers(stuff)?
+    let shots = shapes(ad, a.format)?
+    make_dir(dir)?
+    let began = std.sys.Clock.now()
+    let stem = "$dir/${ad.name}${if a.take == "" { "" } else { "-${a.take}" }}"
+    if ad.runs() is .Some(m) { if a.at >= m.seconds { fail Stop { detail: "--at ${a.at} is after the end, at ${m.seconds} s" } } }
+    let t = if a.at >= 0.0 { a.at } else { ad.poster() }
+    if a.cmd == "contact" { all_canvases(art, c, shots, t, mut team, stem)?; return true }
+    if a.cmd == "shot" {
+        let got = at_once(art, c, if a.format == "" && !a.feed { [shots[0].clone()] } else { shots }, [t], 0.0, mut team)
+        if a.feed {
+            write("$stem-feed${if a.ui { "-ui" } else { "" }}.png", png(feed(got, a.ui, 2.0)?)?)?
+            say("$stem-feed${if a.ui { "-ui" } else { "" }}.png  ${ms(began)}")
+            return true
+        }
+        for (f, s) in got {
+            let out = if a.crop == "" { s } else { cropped(s, a.crop)? }
+            write("$stem-${f.name}-shot.png", png(out)?)?
+            say("$stem-${f.name}-shot.png  ${ms(began)}")
+        }
+        return true
+    }
+    if a.cmd == "strip" || a.cmd == "story" {
+        if a.format == "" { shots.truncate(1) }
+        for f in shots { if a.cmd == "strip" { evenly(art, ad, c, f, mut team, stem)? } else { by_scene(art, ad, c, f, mut team, stem)? } }
+        return true
+    }
+    if a.cmd == "proof" {
+        all_canvases(art, c, shots, t, mut team, stem)?
+        write("$stem-feed-ui.png", png(feed(at_once(art, c, shots, [t], 0.0, mut team), true, 2.0)?)?)?
+        say("$stem-feed-ui.png  ${ms(began)}")
+        for f in shots {
+            if ad.runs() is .Some(_) { evenly(art, ad, c, f, mut team, stem)? }
+            if ad.film is .Some(_) { by_scene(art, ad, c, f, mut team, stem)? }
+        }
+        return true
+    }
+    if a.cmd == "sound" {
+        if ad.runs() is .None { fail Stop { detail: "this ad does not move, so it cannot be heard" } }
+        let h = soundtrack(art, ad, c, false)?
+        write("$stem.wav", h.master.clip.to_wav())?
+        say("$stem.wav  ${loud(h.master)}  ${ms(began)}")
+        return true
+    }
+    if a.cmd == "probe" {
+        let .Some(m) = ad.runs() else { say("${ad.name} is a still"); return true }
+        for f in shots { say("$stem-${f.name}.mp4  ${probed(f, m, "$stem-${f.name}.mp4")?}") }
+        return true
+    }
+    if a.cmd == "render" {
+        let list = ""
+        for (f, s) in at_once(art, c, shots, [ad.poster()], 0.0, mut team) {
+            let bytes = png(s)?
+            write("$stem-${f.name}.png", bytes)?
+            list = "$list${hash_of(bytes)}  $stem-${f.name}.png\n"
+            say("$stem-${f.name}.png  ${bytes.len() / 1024} kB")
+        }
+        let calm = true
+        if ad.runs() is .Some(m) { if !a.stills {
+            let h = soundtrack(art, ad, c, a.mute)?
+            let wav = h.master.clip.to_wav()
+            say("sound: ${loud(h.master)}")
+            for f in shots {
+                let start = std.sys.Clock.now()
+                let path = "$stem-${f.name}.mp4"
+                let got = encode(art, c, f, m, wav, mut team, path)?
+                let bytes = read(path)?
+                list = "$list${hash_of(bytes)}  $path\n"
+                say("$path  ${bytes.len() / 1024} kB  ${probed(f, m, path)?}  ${ms(start)}")
+                calm = steady(got, f) && calm
+            }
+        } }
+        write("$stem-hashes${if a.format == "" { "" } else { "-${a.format}" }}.txt", list)?
+        return calm
+    }
+    if a.cmd == "verify" {
+        if !judge(art, ad, c, stuff, false)? { return false }
+        return proved(art, ad, c, stuff, shots, a.mute, dir, stem)?
+    }
+    fail Stop { detail: "unknown command \"${a.cmd}\"\n\n${usage(ad.name)}" }
+}
+priv fn all_canvases<A: board.Art + std.Shareable>(art: A, c: core.Controls, shots: Vec<core.Format>, t: f32, mut team: Vec<Worker>, stem: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { Stop } {
+    let began = std.sys.Clock.now()
+    let all: Vec<(str, board.Shot)> = []
+    for (f, s) in at_once(art, c, shots, [t], 0.0, mut team) { all.push((f.name.clone(), s.clone())) }
+    write("$stem-contact.png", png(contact(all, 0.6)?)?)?
+    say("$stem-contact.png  ${ms(began)}")
+}
+priv fn pinned<A: board.Art + std.Shareable>(art: A, c: core.Controls, f: core.Format, open: f32, times: Vec<f32>, notes: Vec<str>, across: u64, mut team: Vec<Worker>, path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { Stop } {
+    let began = std.sys.Clock.now()
+    let all: Vec<(str, board.Shot)> = []
+    let got = at_once(art, c, [f.clone()], times, open, mut team)
+    for i in 0..got.len() { all.push((notes[i].clone(), got[i].1.clone())) }
+    write(path, png(strip(all, across, if f.w > f.h { 560.0 } else { 380.0 })?)?)?
+    say("$path  ${ms(began)}")
+}
+priv fn moving(ad: board.Ad) -> board.Motion fails { Stop } { ad.runs() ?? fail Stop { detail: "this ad does not move" } }
+priv fn tenth(x: f32) -> str { "${std.f32.round(x * 10.0) / 10.0}" }
+/// Frames at even distances, the first and the last among them.
+priv fn evenly<A: board.Art + std.Shareable>(art: A, ad: board.Ad, c: core.Controls, f: core.Format, mut team: Vec<Worker>, stem: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { Stop } {
+    let m = moving(ad)?
+    let across: u64 = if f.w > f.h { 4 } else { 6 }
+    // One frame a second or so, and only full rows.
+    let rows = std.num.min(4u64, std.num.max(2u64, (m.seconds / across.to_f32()).to_u64()))
+    let n = rows * across
+    let times: Vec<f32> = [std.f32.round(m.seconds * i.to_f32() / (n - 1).to_f32() * 10.0) / 10.0 for i in 0..n]
+    times[n - 1] = m.seconds - 1.0 / m.fps.to_f32()
+    pinned(art, c, f, open_for(.Some(m)), times, ["${tenth(t)} s" for t in times], across, mut team, "$stem-${f.name}-strip.png")?
+}
+/// Two frames for every scene: halfway through how it comes in, and when it stands.
+priv fn by_scene<A: board.Art + std.Shareable>(art: A, ad: board.Ad, c: core.Controls, f: core.Format, mut team: Vec<Worker>, stem: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { Stop } {
+    let m = moving(ad)?
+    let .Some(film) = ad.film else { fail Stop { detail: "this ad has no scenes; `strip` shows how it moves" } }
+    let times: Vec<f32> = []
+    let notes: Vec<str> = []
+    for s in film.reel.scenes {
+        let long = s.to - s.from
+        for t in [s.from + (if s.over > 0.0 { s.over * 0.5 } else { long * 0.12 }), s.from + long * 0.8] {
+            times.push(t)
+            notes.push("${s.name}  ${tenth(t)} s")
+        }
+    }
+    pinned(art, c, f, open_for(.Some(m)), times, notes, if f.w > f.h { 4 } else { 6 }, mut team, "$stem-${f.name}-story.png")?
+}
+priv fn loud(m: sound.Master) -> str { if m.lufs <= -99.0 && m.peak <= -99.0 { "silent track" } else if m.lufs <= -99.0 { "peak ${tenth(m.peak)} dB" } else { "${tenth(m.lufs)} LUFS, peak ${tenth(m.peak)} dB" } }
+/// Says so when a film flashes too often.
+priv fn steady(got: Coded, f: core.Format) -> bool needs { std.sys.Stdio } {
+    if got.flashes <= check.MOST_FLASHES { return true }
+    say("flash  ${f.name}: ${got.flashes} flashes in one second; asked: at most ${check.MOST_FLASHES}. Slow the cuts down, or bring the light of the scenes closer together.")
+    false
+}
+
+/// One canvas after another at every time given, drawn in parallel.
+priv fn at_once<A: board.Art + std.Shareable>(art: A, c: core.Controls, shapes: Vec<core.Format>, times: Vec<f32>, open: f32, mut team: Vec<Worker>) -> Vec<(core.Format, board.Shot)> needs { std.tasks.Tasks } {
+    let jobs: Vec<(core.Format, f32)> = []
+    for f in shapes { for t in times { jobs.push((f.clone(), t)) } }
+    let out: Vec<(core.Format, board.Shot)> = []
+    let from: u64 = 0
+    while from < jobs.len() {
+        std.tasks.par_for_chunks_mut(mut team[..], 1) { i, mut chunk =>
+            if from + i < jobs.len() {
+                let t = jobs[from + i].1
+                chunk[0].shot = .Some(board.expose(art, jobs[from + i].0, t, open, c, mut chunk[0].kit))
+            }
+        }
+        for i in 0..team.len() { if from + i < jobs.len() { if team[i].shot is .Some(s) { out.push((jobs[from + i].0.clone(), s.clone())) } } }
+        from += team.len()
+    }
+    out
+}
+priv fn cropped(s: board.Shot, what: str) -> board.Shot fails { Stop } {
+    let n = [(try std.num.parse_f32(x)).ok() ?? -1.0 for x in what.split(",")]
+    if n.len() != 4 || !(n[0] >= 0.0 && n[1] >= 0.0 && n[2] >= 1.0 && n[3] >= 1.0 && n[0] + n[2] <= s.w.to_f32() && n[1] + n[3] <= s.h.to_f32()) { fail Stop { detail: "--crop wants x,y,w,h inside ${s.w}x${s.h}, got \"$what\"" } }
+    let (x, y, w, h) = (n[0].to_u64(), n[1].to_u64(), n[2].to_u64(), n[3].to_u64())
+    let px: Vec<u8> = []
+    for j in y..(y + h) { for i in ((j * s.w.to_u64() + x) * 4)..((j * s.w.to_u64() + x + w) * 4) { px.push(s.rgba[i]) } }
+    board.Shot { w: w.to_u32(), h: h.to_u32(), rgba: px, marks: [], faults: [], frame: s.frame, safe: s.safe }
+}
+
+priv struct Job { format: core.Format, kit: board.Kit, found: Vec<check.Finding>, size: u64 }
+priv fn judge<A: board.Art + std.Shareable>(art: A, ad: board.Ad, c: core.Controls, stuff: Stuff, json: bool) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { Stop } {
+    let began = std.sys.Clock.now()
+    let jobs: Vec<Job> = []
+    for f in shapes(ad, "")? {
+        let kit = try { kit_of(stuff)? } catch { board.Error { detail } => fail Stop { detail } }
+        jobs.push(Job { format: f.clone(), kit: move kit, found: [], size: 0 })
+    }
+    let t = ad.poster()
+    std.tasks.par_for_chunks_mut(mut jobs[..], 1) { _, mut chunk =>
+        chunk[0].found = check.review(art, ad, c, chunk[0].format, mut chunk[0].kit)
+        let s = board.shoot(art, chunk[0].format, t, c, false, mut chunk[0].kit)
+        chunk[0].size = match pix.png_of(pix.Pixels { w: s.w, h: s.h, rgba: s.rgba.clone(), opaque: true }) { .Some(b) => b.len(), .None => 0 }
+    }
+    let all: Vec<check.Finding> = []
+    if ad.runs() is .Some(_) {
+        let h = soundtrack(art, ad, c, false)?
+        all = check.listen(h.mix, h.master)
+    }
+    for j in jobs {
+        for x in j.found { all.push(x.clone()) }
+        if j.size > 5_000_000 { all.push(check.Finding { rule: "file-size", format: j.format.name.clone(), t, on: "still", measured: "${j.size / 1000} kB", limit: "5000 kB", fix: "Use less grain, or a calmer picture." }) }
+    }
+    if json {
+        let rows = [json_of(x) for x in all]
+        say("{\"ad\":${quoted(ad.name)},\"ok\":${all.is_empty()},\"findings\":[${std.text.join(rows, ",")}]}")
+        return all.is_empty()
+    }
+    for x in all { say("${x.rule}  ${x.format} at ${x.t} s: ${x.on}\n    ${if x.measured == "" { "" } else { "${x.measured}; asked: ${x.limit}. " }}${x.fix}") }
+    let names = std.text.join([j.format.name.clone() for j in jobs], ", ")
+    say(if all.is_empty() { "ok: ${ad.name} passes on $names  ${ms(began)}" } else { "${all.len()} to mend in ${ad.name} ($names)  ${ms(began)}" })
+    all.is_empty()
+}
+priv fn quoted(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")}\"" }
+priv fn json_of(x: check.Finding) -> str {
+    "{\"rule\":${quoted(x.rule)},\"format\":${quoted(x.format)},\"t\":${x.t},\"on\":${quoted(x.on)},\"measured\":${quoted(x.measured)},\"limit\":${quoted(x.limit)},\"fix\":${quoted(x.fix)}}"
+}
+
+/// Two runs from nothing, each with its own fonts, pictures and caches, and what lies on disk.
+priv fn proved<A: board.Art + std.Shareable>(art: A, ad: board.Ad, c: core.Controls, stuff: Stuff, shots: Vec<core.Format>, mute: bool, dir: str, stem: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { Stop } {
+    let same = true
+    let film = 0u64
+    let calm = true
+    let wavs: Vec<Vec<u8>> = []
+    if ad.runs() is .Some(_) {
+        for _ in 0..2u32 { wavs.push(soundtrack(art, ad, c, mute)?.master.clip.to_wav()) }
+        same = wavs[0] == wavs[1]
+        say("${if same { "same" } else { "DIFFERENT" }}  sound ${hash_of(wavs[0])[0..12]}")
+    }
+    for f in shots {
+        let began = std.sys.Clock.now()
+        let runs: Vec<(str, Vec<str>, str)> = []
+        for turn in 0..2u32 {
+            let team = workers(stuff)?
+            let still = png(at_once(art, c, [f.clone()], [ad.poster()], 0.0, mut team)[0].1)?
+            let frames: Vec<str> = []
+            let coded = ""
+            if ad.runs() is .Some(m) {
+                let path = "$dir/.verify-${ad.name}-${f.name}-$turn.mp4"
+                let got = encode(art, c, f, m, wavs[turn.to_u64()], mut team, path)?
+                if turn == 0 { calm = steady(got, f) && calm }
+                frames = got.frames.clone()
+                coded = hash_of(read(path)?)
+                let _ = try std.sys.Fs.remove(path)
+            }
+            runs.push((hash_of(still), move frames, move coded))
+        }
+        let off: u64 = 0
+        for i in 0..runs[0].1.len() { if runs[0].1[i] != runs[1].1[i] { off += 1 } }
+        film += runs[0].1.len()
+        let ok = runs[0].0 == runs[1].0 && off == 0 && runs[0].2 == runs[1].2
+        let disk = "nothing rendered yet to compare with"
+        let kept = true
+        if there("$stem-${f.name}.png") {
+            kept = hash_of(read("$stem-${f.name}.png")?) == runs[0].0
+            if there("$stem-${f.name}.mp4") { kept = kept && hash_of(read("$stem-${f.name}.mp4")?) == runs[0].2 }
+            disk = if kept { "the files of the last render are the same too" } else { "the files on disk are NOT the same: render again" }
+        }
+        same = same && ok && kept
+        say("${if ok { "same" } else { "DIFFERENT" }}  ${f.name}: still ${runs[0].0[0..12]}, ${runs[0].1.len()} frames ($off differ), film ${if runs[0].2 == "" { "none" } else { runs[0].2[0..12] }}; $disk  ${ms(began)}")
+    }
+    say(if same { "ok: ${ad.name} is byte for byte the same in two runs ($film frames)" } else { "${ad.name} is not the same twice" })
+    same && calm
+}

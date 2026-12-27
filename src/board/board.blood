@@ -1,0 +1,432 @@
+/// One canvas at one second: where the ad is drawn, what is safe, and what every mark says about itself.
+namespace board
+
+/// What a mark is for. The checker holds each to its own rules. `Detail` is lettering that belongs to
+/// a picture, such as the words in a recreated interface: nobody has to read all of it.
+@derive(Copy, Eq, Show)
+pub enum Role { Headline, Support, Cta, Brand, Legal, Product, Detail }
+
+/// What a mark reported when it was drawn, in the canvas's own pixels.
+pub struct Mark {
+    pub role: Role
+    pub text: str
+    pub box: core.Rect
+    /// Pixels to the em, for words.
+    pub size: f32
+    /// The worst contrast around its edges, or 0 where it could not be measured.
+    pub contrast: f32
+    pub alpha: f32
+    /// How many times larger than its file a picture is drawn.
+    pub stretch: f32 = 0.0
+    /// Meant to run off the canvas.
+    pub bleed: bool = false
+    /// Room the mark asks for around itself.
+    pub clear: f32 = 0.0
+    /// How many pixels of it a clip cuts off.
+    pub cut: f32 = 0.0
+    pub missing: bool = false
+    /// Part of it was painted over later.
+    pub covered: bool = false
+    /// Drawn while one scene gives way to another.
+    pub busy: bool = false
+}
+/// Something the ad asked for that is not there.
+pub struct Fault { pub rule: str, pub detail: str }
+/// Where a mark was drawn and what its pixels were, to see later whether they still are.
+priv struct Trail { mark: u64, x: i32, y: i32, was: (u8, u8, u8) }
+
+pub struct Board {
+    pub frame: core.Rect
+    /// Words belong in here. Pictures may leave it.
+    pub safe: core.Rect
+    pub shape: core.Shape
+    /// A hundredth of the short side.
+    pub u: f32
+    /// Seconds in; inside a scene, seconds since the scene began.
+    pub t: f32
+    pub controls: core.Controls
+    pub marks: Vec<Mark>
+    pub faults: Vec<Fault>
+    priv kit: Kit
+    priv c: ras.Canvas
+    /// Whether to measure, which rendering has no use for.
+    priv judge: bool
+    /// How opaque the open groups are together.
+    priv alpha: f32
+    /// Open groups that draw on a sheet of their own, where nothing can be measured.
+    priv sheets: u32
+    priv clip: core.Rect
+    priv open: Option<u64>
+    priv trail: Vec<Trail>
+    /// Scenes that are drawn while they give way to each other.
+    priv joins: u32
+}
+/// A finished canvas.
+pub struct Shot { pub w: u32, pub h: u32, pub rgba: Vec<u8>, pub marks: Vec<Mark>, pub faults: Vec<Fault>, pub frame: core.Rect, pub safe: core.Rect }
+
+/// Draws `art` at second `t`. `judge` measures contrast and what is covered as it goes.
+pub fn shoot<A: Art>(art: A, f: core.Format, t: f32, controls: core.Controls, judge: bool, mut kit: Kit) -> Shot {
+    let own = Kit.new_empty()
+    std.mem.swap(mut own, mut kit)
+    let b = Board.new(f, t, controls, judge, move own)
+    A.draw(art, mut b)
+    b.finish(mut kit)
+}
+/// How many moments a blurred frame is made of.
+priv const TAPS: u32 = 8
+/// Draws `art` as a camera whose shutter is open for `open` seconds from `t` on. When nothing moved in that
+/// time one drawing is enough. Light is added up as light, so a bright edge stays bright.
+pub fn expose<A: Art>(art: A, f: core.Format, t: f32, open: f32, controls: core.Controls, mut kit: Kit) -> Shot {
+    let first = shoot(art, f, t, controls, false, mut kit)
+    if open <= 0.0 { return first }
+    let last = shoot(art, f, t + open, controls, false, mut kit)
+    if first.rgba == last.rgba { return first }
+    let light: Vec<u32> = [(to_linear(i.to_f32() / 255.0) * 65535.0 + 0.5).to_u32() for i in 0..256u32]
+    let sum: Vec<u32> = Vec.filled(first.rgba.len(), 0u32)
+    for i in 0..sum.len() { sum[i] = light[first.rgba[i].to_u64()] + light[last.rgba[i].to_u64()] }
+    for n in 1..(TAPS - 1) {
+        let one = shoot(art, f, t + open * n.to_f32() / (TAPS - 1).to_f32(), controls, false, mut kit)
+        for i in 0..sum.len() { sum[i] += light[one.rgba[i].to_u64()] }
+    }
+    // Back by looking up, finer than eight bits can tell apart.
+    let back: Vec<u8> = [std.f32.round(from_linear(i.to_f32() / 8191.0) * 255.0).to_u8() for i in 0..8192u32]
+    for i in 0..sum.len() { first.rgba[i] = back[(sum[i] / TAPS / 8).to_u64()] }
+    first
+}
+pub fn Board.new(f: core.Format, t: f32, controls: core.Controls, judge: bool, move kit: Kit) -> Board {
+    let (w, h) = (f.w.to_f32(), f.h.to_f32())
+    let frame = core.rect(0.0, 0.0, w, h)
+    let b = Board {
+        frame, shape: f.shape, u: std.num.min(w, h) / 100.0, t
+        safe: core.Rect { l: f.safe.left, t: f.safe.top, r: w - f.safe.right, b: h - f.safe.bottom }
+        controls: controls.clone(), marks: [], faults: [], kit: move kit, judge, alpha: 1.0, sheets: 0, clip: frame, open: .None, trail: [], joins: 0
+        c: ras.Canvas.on(f.w.to_i32(), f.h.to_i32(), gfx.WHITE)
+    }
+    b.c.swap_cache(mut b.kit.cache)
+    b
+}
+/// The pixels, and the kit back to who lent it.
+pub fn Board.finish(move b: Board, mut kit: Kit) -> Shot {
+    b.c.swap_cache(mut b.kit.cache)
+    std.mem.swap(mut b.kit, mut kit)
+    let (w, h) = (b.frame.r.to_i32(), b.frame.b.to_i32())
+    let px = b.c.pixels(0, 0, w, h)
+    let all: Vec<u32> = [0u32 for _ in 0..b.marks.len()]
+    let off: Vec<u32> = [0u32 for _ in 0..b.marks.len()]
+    for s in b.trail {
+        let i = (s.y * w + s.x).to_u64() * 4
+        let (x, y, z) = s.was
+        all[s.mark] += 1
+        if far(px[i], x) + far(px[i + 1], y) + far(px[i + 2], z) > 90 { off[s.mark] += 1 }
+    }
+    for i in 0..b.marks.len() { b.marks[i].covered = all[i] > 0 && off[i] * 50 > all[i] }
+    Shot { w: w.to_u32(), h: h.to_u32(), rgba: move px, marks: b.marks.clone(), faults: b.faults.clone(), frame: b.frame, safe: b.safe }
+}
+priv fn far(a: u8, b: u8) -> u32 { if a > b { (a - b).to_u32() } else { (b - a).to_u32() } }
+fn Board.fault(mut b: Board, rule: str, detail: str) {
+    for f in b.faults { if f.detail == detail { return } }
+    b.faults.push(Fault { rule: rule.clone(), detail: detail.clone() })
+}
+
+/// Draws `f` as a scene that is coming or going: what it reports is not held to the rules for things at rest.
+fn Board.joining(mut b: Board, f: (mut Board) -> ()) {
+    b.joins += 1
+    f(mut b)
+    b.joins -= 1
+}
+
+/// The answer for this shape.
+pub fn Board.pick(b: Board, p: core.Per) -> f32 { p.of(b.shape) }
+pub fn Board.is(b: Board, s: core.Shape) -> bool { b.shape == s }
+/// The words of a control.
+pub fn Board.say(mut b: Board, name: str) -> str {
+    if b.controls.get(name) is .Some(v) { return v }
+    b.fault("control", "the ad reads a control \"$name\" it never declared")
+    ""
+}
+pub fn Board.num(mut b: Board, name: str) -> f32 { let v = b.say(name); (try std.num.parse_f32(v)).ok() ?? 0.0 }
+pub fn Board.tint(mut b: Board, name: str) -> Color { let v = b.say(name); hex(core.parse_hex(v) ?? 0) }
+
+priv fn raw(r: core.Rect) -> gfx.Rect { gfx.Rect { l: r.l, t: r.t, r: r.r, b: r.b } }
+priv fn seen(b: Board, r: core.Rect) -> core.Rect { let q = b.c.matrix().map_rect(raw(r)); core.Rect { l: q.l, t: q.t, r: q.r, b: q.b } }
+priv fn scale_of(b: Board) -> f32 { let m = b.c.matrix(); std.f32.sqrt(std.f32.abs(m.sx * m.sy - m.kx * m.ky)) }
+fn Board.solid(c: Color) -> gfx.Paint { gfx.Paint.fill(c.raw()) }
+
+/// Adds what is known of a mark, or adds to the one that is open.
+priv fn report(mut b: Board, move m: Mark) -> u64 {
+    let at = seen(b, m.box)
+    let c = b.clip
+    let past = std.num.max(std.num.max(c.l - at.l, c.t - at.t), std.num.max(at.r - c.r, at.b - c.b))
+    let cut = if c == b.frame { 0.0 } else { std.num.max(0.0, past) }
+    let k = scale_of(b)
+    if b.open is .Some(i) {
+        let old = b.marks[i].clone()
+        b.marks[i] = Mark {
+            box: old.box.join(at), size: if old.size > 0.0 { std.num.min(old.size, m.size * k) } else { m.size * k }
+            contrast: std.num.min(old.contrast, m.contrast), alpha: std.num.min(old.alpha, m.alpha * b.alpha), cut: std.num.max(old.cut, cut), missing: old.missing || m.missing, ..old
+        }
+        return i
+    }
+    b.marks.push(Mark { box: at, size: m.size * k, busy: b.joins > 0, alpha: m.alpha * b.alpha, stretch: m.stretch * k, clear: m.clear * k, cut, ..m })
+    b.marks.len() - 1
+}
+/// Draws set words and says what they are for.
+pub fn Board.ink(mut b: Board, role: Role, s: Block, color: Color) { b.ink_by(role, s, { _ => color }) }
+/// The same with a colour for each word, by its place in the text.
+pub fn Board.ink_by(mut b: Board, role: Role, s: Block, color: (u64) -> Color) {
+    if s.words.is_empty() || b.alpha <= 0.0 { return }
+    let worst: f32 = 21.0
+    let least: f32 = 1.0
+    let spots: Vec<(i32, i32)> = []
+    let measured = b.judge && b.sheets == 0
+    for i in 0..s.words.len() {
+        let c = color(i)
+        if c.a <= 0.0 { least = 0.0; continue }
+        least = std.num.min(least, c.a)
+        if measured { worst = std.num.min(worst, around(b, s.words[i].path, c, mut spots)) }
+        b.c.draw_path(s.words[i].path, Board.solid(c), b.kit.st)
+    }
+    if least <= 0.0 && s.words.len() == 1 { return }
+    let mark = report(mut b, Mark { role, text: s.text.clone(), box: s.box, size: s.size, contrast: if measured { worst } else { 0.0 }, alpha: least, missing: s.missing })
+    if measured { for (x, y) in spots { b.trail.push(Trail { mark, x, y, was: at_pixel(b, x, y) }) } }
+}
+priv fn at_pixel(b: Board, x: i32, y: i32) -> (u8, u8, u8) { let p = b.c.pixels(x, y, 1, 1); (p[0], p[1], p[2]) }
+/// The contrast between `ink` and what lies along a word's outline now, before it is drawn: the fifth
+/// percentile, so one stray pixel decides nothing.
+priv fn around(b: Board, p: gfx.Path, ink: Color, mut spots: Vec<(i32, i32)>) -> f32 {
+    let m = b.c.matrix()
+    let got: Vec<f32> = []
+    let (w, h) = (b.frame.r, b.frame.b)
+    for i in 0..p.pts.len() {
+        if i % 3 != 0 { continue }
+        let q = m.map(p.pts[i])
+        if !(q.x >= 0.0 && q.y >= 0.0 && q.x < w && q.y < h) { continue }
+        let (x, y) = (q.x.to_i32(), q.y.to_i32())
+        let (r, g, u) = at_pixel(b, x, y)
+        spots.push((x, y))
+        let back = Color { r: r.to_f32() / 255.0, g: g.to_f32() / 255.0, b: u.to_f32() / 255.0 }
+        let over = Color { r: core.mix(back.r, ink.r, ink.a), g: core.mix(back.g, ink.g, ink.a), b: core.mix(back.b, ink.b, ink.a) }
+        got.push(contrast(over, back))
+    }
+    if got.is_empty() { return 21.0 }
+    std.slice.sort_f32(mut got[..])
+    got[got.len() / 20]
+}
+/// Several inks that say one thing: words that move apart, a line in two colours. The checker reads
+/// them as `text`.
+pub fn Board.mark(mut b: Board, role: Role, text: str, f: (mut Board) -> ()) {
+    let n = b.marks.len()
+    b.marks.push(Mark { role, text: text.clone(), box: core.rect(0.0, 0.0, 0.0, 0.0), size: 0.0, contrast: 21.0, alpha: 1.0, busy: b.joins > 0 })
+    let before = b.open
+    b.open = .Some(n)
+    f(mut b)
+    b.open = before
+    if b.marks[n].box.is_empty() && n + 1 == b.marks.len() { b.marks.truncate(n) }
+}
+
+// Pictures
+
+pub fn Board.photo(mut b: Board, name: str) -> Photo {
+    for p in b.kit.photos { if p.name == name { return p.photo } }
+    b.fault("picture", "no picture is called \"$name\"")
+    Photo { w: 1.0, h: 1.0, image: gfx.NO_IMAGE }
+}
+/// What a picture is to the ad, and whether it may run off the canvas.
+pub struct As { pub role: Role, pub text: str, pub bleed: bool = false, pub clear: f32 = 0.0 }
+/// The whole picture in `r`, which should have its proportions.
+pub fn Board.place(mut b: Board, p: Photo, r: core.Rect, what: As) {
+    if b.alpha <= 0.0 { return }
+    b.lay_photo(p, r)
+    let _ = report(mut b, Mark { role: what.role, text: what.text.clone(), box: r, size: 0.0, contrast: 21.0, alpha: 1.0, stretch: r.w() / p.w, bleed: what.bleed, clear: what.clear })
+}
+/// A picture nobody has to judge.
+pub fn Board.lay_photo(mut b: Board, p: Photo, r: core.Rect) {
+    b.c.draw_image(p.image, gfx.Rect.xywh(0.0, 0.0, p.w, p.h), raw(r), gfx.MIPMAP, true, gfx.Paint.alpha(1.0), b.kit.st)
+}
+/// Fills `r` with the picture, cut to its proportions around the point `x, y` (fractions of the picture).
+pub fn Board.cover(mut b: Board, p: Photo, r: core.Rect, x: f32, y: f32) {
+    let k = std.num.min(p.w / r.w(), p.h / r.h())
+    let (w, h) = (r.w() * k, r.h() * k)
+    let l = std.num.min(p.w - w, std.num.max(0.0, p.w * x - w * 0.5))
+    let t = std.num.min(p.h - h, std.num.max(0.0, p.h * y - h * 0.5))
+    b.c.draw_image(p.image, gfx.Rect.xywh(l, t, w, h), raw(r), gfx.MIPMAP, true, gfx.Paint.alpha(1.0), b.kit.st)
+}
+
+// Shapes
+
+pub fn Board.fill(mut b: Board, r: core.Rect, radius: f32, c: Color) { b.c.draw_round_rect(raw(r), radius, Board.solid(c), b.kit.st) }
+/// A line of `width` just inside the edge of `r`.
+pub fn Board.edge(mut b: Board, r: core.Rect, radius: f32, width: f32, c: Color) {
+    b.c.draw_round_rect(raw(r.inset(width * 0.5, width * 0.5)), std.num.max(0.0, radius - width * 0.5), gfx.Paint.stroke(c.raw(), width), b.kit.st)
+}
+pub fn Board.line(mut b: Board, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, c: Color) {
+    b.c.draw_line(x0, y0, x1, y1, gfx.Paint { cap: 1, ..gfx.Paint.stroke(c.raw(), width) }, b.kit.st)
+}
+pub fn Board.disc(mut b: Board, x: f32, y: f32, radius: f32, c: Color) { b.c.draw_circle(x, y, radius, Board.solid(c), b.kit.st) }
+/// An oval as soft as `soft`, darkening or lighting what lies under it.
+pub fn Board.pool(mut b: Board, r: core.Rect, soft: f32, c: Color, how: Mix) { b.c.draw_oval(raw(r), gfx.Paint { blur: soft, blend: how.raw(), ..Board.solid(c) }, b.kit.st) }
+/// The soft shadow of a box.
+pub fn Board.shadow(mut b: Board, r: core.Rect, radius: f32, soft: f32, c: Color) { b.c.draw_round_rect(raw(r), radius, gfx.Paint { blur: soft, ..Board.solid(c) }, b.kit.st) }
+/// From one colour to another along the line `x0, y0` to `x1, y1`, given as fractions of `r`.
+pub fn Board.wash(mut b: Board, r: core.Rect, radius: f32, from: Color, to: Color, x0: f32, y0: f32, x1: f32, y1: f32) {
+    let s = gfx.Shader.linear(r.l + r.w() * x0, r.t + r.h() * y0, r.l + r.w() * x1, r.t + r.h() * y1, gfx.Stops { colors: [from.raw(), to.raw()], space: gfx.IN_OKLAB })
+    b.c.draw_round_rect(raw(r), radius, gfx.Paint { shader: s, dither: 1, ..gfx.Paint.fill(gfx.WHITE) }, b.kit.st)
+}
+/// Light on a ground: `lit` at the point `x, y` of `r`, `deep` a `reach` away.
+pub fn Board.ground(mut b: Board, r: core.Rect, lit: Color, deep: Color, x: f32, y: f32, reach: f32) {
+    let (cx, cy) = (r.l + r.w() * x, r.t + r.h() * y)
+    let s = gfx.Shader.radial(cx, cy, reach, cx, cy, 0.0, gfx.Stops { colors: [lit.raw(), deep.raw()], space: gfx.IN_OKLAB })
+    b.c.draw_rect(raw(r), gfx.Paint { shader: s, dither: 1, ..gfx.Paint.fill(gfx.WHITE) }, b.kit.st)
+}
+/// The grain of film over everything so far, the same in every frame. 0.1 is felt, 0.3 is seen.
+pub fn Board.grain(mut b: Board, amount: f32) {
+    let s = gfx.Shader.image(b.kit.speck, gfx.TILE_REPEAT, gfx.TILE_REPEAT, gfx.LINEAR, gfx.IDENTITY)
+    b.c.draw_rect(raw(b.frame), gfx.Paint { shader: s, blend: gfx.SOFT_LIGHT, ..gfx.Paint.alpha(amount) }, b.kit.st)
+}
+/// SVG path data, drawn in the `w` by `h` box it was made in and fitted to `r`. `width` above 0 strokes it.
+pub fn Board.path(mut b: Board, d: str, w: f32, h: f32, r: core.Rect, width: f32, c: Color) {
+    let .Some(p) = path_of(d) else { b.fault("path", "broken path data: $d"); return }
+    let k = std.num.min(r.w() / w, r.h() / h)
+    let q = p.transformed(gfx.scale_translate(k, k, r.l + (r.w() - w * k) * 0.5, r.t + (r.h() - h * k) * 0.5))
+    let paint = if width > 0.0 { gfx.Paint { cap: 1, join: 1, ..gfx.Paint.stroke(c.raw(), width) } } else { Board.solid(c) }
+    b.c.draw_path(q, paint, b.kit.st)
+}
+/// The same path as a pen draws it: the part between `from` and `to`, each 0..1 of its length. Every
+/// contour of the path is drawn at once, each from its own beginning.
+pub fn Board.trace(mut b: Board, d: str, w: f32, h: f32, r: core.Rect, width: f32, c: Color, from: f32, to: f32) {
+    let .Some(p) = path_of(d) else { b.fault("path", "broken path data: $d"); return }
+    let k = std.num.min(r.w() / w, r.h() / h)
+    pen(mut b, p.transformed(gfx.scale_translate(k, k, r.l + (r.w() - w * k) * 0.5, r.t + (r.h() - h * k) * 0.5)), width, c, from, to)
+}
+/// A line through points in the canvas's pixels, drawn as far as `to` (0..1). `soft` rounds the corners.
+pub fn Board.plot(mut b: Board, points: [(f32, f32)], soft: bool, width: f32, c: Color, to: f32) {
+    if points.len() < 2 { return }
+    pen(mut b, through(points, soft), width, c, 0.0, to)
+}
+/// The area between such a line and `floor`, washed from `top` to `bottom`.
+pub fn Board.under(mut b: Board, points: [(f32, f32)], soft: bool, floor: f32, top: Color, bottom: Color) {
+    if points.len() < 2 { return }
+    let p = through(points, soft)
+    p.line_to(points[points.len() - 1].0, floor)
+    p.line_to(points[0].0, floor)
+    p.close()
+    let q = p.bounds()
+    let s = gfx.Shader.linear(0.0, q.t, 0.0, floor, gfx.Stops { colors: [top.raw(), bottom.raw()], space: gfx.IN_OKLAB })
+    b.c.draw_path(p, gfx.Paint { shader: s, dither: 1, ..gfx.Paint.fill(gfx.WHITE) }, b.kit.st)
+}
+priv fn through(points: [(f32, f32)], soft: bool) -> gfx.Path {
+    let p = gfx.Path.new()
+    p.move_to(points[0].0, points[0].1)
+    for i in 1..points.len() {
+        let (x0, y0) = points[i - 1]
+        let (x, y) = points[i]
+        if !soft { p.line_to(x, y); continue }
+        // Level at every point, so the curve never says more than the data.
+        let mx = (x0 + x) * 0.5
+        p.cubic_to(mx, y0, mx, y, x, y)
+    }
+    p
+}
+priv fn pen(mut b: Board, p: gfx.Path, width: f32, c: Color, from: f32, to: f32) {
+    let (a, z) = (core.clamp01(from), core.clamp01(to))
+    if z <= a { return }
+    let paint = gfx.Paint { cap: 1, join: 1, ..gfx.Paint.stroke(c.raw(), width) }
+    if a > 0.0 || z < 1.0 {
+        let long = p.length()
+        paint.dash = gfx.Dash.new([(z - a) * long, long * 2.0], - a * long)
+    }
+    b.c.draw_path(p, paint, b.kit.st)
+}
+/// Says that a drawn mark, such as a logo, stands in `r`.
+pub fn Board.claim(mut b: Board, r: core.Rect, what: As) {
+    if b.alpha > 0.0 { let _ = report(mut b, Mark { role: what.role, text: what.text.clone(), box: r, size: 0.0, contrast: 21.0, alpha: 1.0, bleed: what.bleed, clear: what.clear }) }
+}
+
+// Groups
+
+@derive(Copy, Eq, Show)
+pub enum Mix { Normal, Multiply, Screen, SoftLight }
+priv fn Mix.raw(m: Mix) -> i32 { match m { .Normal => gfx.SRC_OVER, .Multiply => gfx.MULTIPLY, .Screen => gfx.SCREEN, .SoftLight => gfx.SOFT_LIGHT } }
+
+/// How a group is moved. Scale, turn and tilt are around the point `cx, cy`.
+@derive(Copy)
+pub struct Pose {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub scale: f32 = 1.0
+    /// Degrees, clockwise.
+    pub turn: f32 = 0.0
+    pub cx: f32 = 0.0
+    pub cy: f32 = 0.0
+    /// Degrees around an upright axis and around a level one, seen in perspective from `lens` pixels away.
+    pub yaw: f32 = 0.0
+    pub pitch: f32 = 0.0
+    pub lens: f32 = 2600.0
+    pub alpha: f32 = 1.0
+    pub blur: f32 = 0.0
+    /// A blur along one way only, as speed leaves behind.
+    pub smear_x: f32 = 0.0
+    pub smear_y: f32 = 0.0
+    pub mix: Mix = .Normal
+}
+priv fn tilted(yaw: f32, pitch: f32, lens: f32) -> gfx.Matrix {
+    let (a, p) = (yaw * std.f32.PI / 180.0, pitch * std.f32.PI / 180.0)
+    let (sa, ca, sp, cp) = (std.f32.sin(a), std.f32.cos(a), std.f32.sin(p), std.f32.cos(p))
+    // Turned around the upright axis, then around the level one, then divided by how far away it is.
+    gfx.Matrix { sx: ca, ky: sa * sp, sy: cp, p0: sa * cp / lens, p1: - sp / lens }
+}
+/// A blur too small to see is none.
+priv fn soft(x: f32) -> f32 { if x < 0.1 { 0.0 } else { x } }
+/// Everything `f` draws, moved as one.
+pub fn Board.group(mut b: Board, p: Pose, f: (mut Board) -> ()) {
+    if p.alpha <= 0.0 { return }
+    let saves = b.c.save_count()
+    let _ = b.c.save()
+    let (ax, ay) = (p.cx, p.cy)
+    let flat = p.yaw == 0.0 && p.pitch == 0.0
+    if p.scale != 1.0 || p.turn != 0.0 || !flat {
+        b.c.concat(gfx.Matrix.translate(ax + p.x, ay + p.y))
+        if !flat { b.c.concat(tilted(p.yaw, p.pitch, p.lens)) }
+        b.c.concat(gfx.Matrix.rotate(p.turn))
+        b.c.concat(gfx.Matrix.scale(p.scale, p.scale))
+        b.c.concat(gfx.Matrix.translate(- ax, - ay))
+    } else if p.x != 0.0 || p.y != 0.0 { b.c.concat(gfx.Matrix.translate(p.x, p.y)) }
+    let (sx, sy) = (soft(p.blur + p.smear_x), soft(p.blur + p.smear_y))
+    // The last thousandths of a fade or a blur are not worth a sheet, and words could not be measured on one.
+    let sheet = p.alpha < 0.998 || sx > 0.0 || sy > 0.0 || p.mix != .Normal
+    let before = b.alpha
+    if sheet {
+        let blur = if sx > 0.0 || sy > 0.0 { gfx.Filter.blur(sx, sy, gfx.TILE_DECAL, gfx.NO_FILTER, []) } else { gfx.NO_FILTER }
+        let _ = b.c.save_layer(.None, gfx.Paint { filter: move blur, blend: p.mix.raw(), ..gfx.Paint.alpha(core.clamp01(p.alpha)) }, gfx.NO_FILTER, b.kit.st)
+        b.sheets += 1
+        b.alpha *= core.clamp01(p.alpha)
+    }
+    f(mut b)
+    if sheet { b.sheets -= 1 }
+    b.alpha = before
+    b.c.restore_to(saves, b.kit.st)
+}
+/// Everything `f` draws, cut to `r` with corners of `radius`.
+pub fn Board.within(mut b: Board, r: core.Rect, radius: f32, f: (mut Board) -> ()) {
+    let saves = b.c.save_count()
+    let _ = b.c.save()
+    let before = b.clip
+    b.clip = b.clip.meet(seen(b, r))
+    if radius > 0.0 { b.c.clip_rrect(gfx.RRect.with_radii(raw(r), [gfx.Point { x: radius, y: radius }; 4]), false, true) } else { b.c.clip_rect(raw(r), false, true) }
+    f(mut b)
+    b.clip = before
+    b.c.restore_to(saves, b.kit.st)
+}
+/// Everything `f` draws, cut to a shape given as SVG path data in a `w` by `h` box fitted to `r`.
+pub fn Board.masked(mut b: Board, d: str, w: f32, h: f32, r: core.Rect, f: (mut Board) -> ()) {
+    let .Some(p) = path_of(d) else { b.fault("path", "broken path data: $d"); return }
+    let k = std.num.min(r.w() / w, r.h() / h)
+    let saves = b.c.save_count()
+    let _ = b.c.save()
+    let before = b.clip
+    b.clip = b.clip.meet(seen(b, r))
+    b.c.clip_path(p.transformed(gfx.scale_translate(k, k, r.l + (r.w() - w * k) * 0.5, r.t + (r.h() - h * k) * 0.5)), false, true)
+    f(mut b)
+    b.clip = before
+    b.c.restore_to(saves, b.kit.st)
+}

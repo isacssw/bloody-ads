@@ -1,0 +1,178 @@
+/// Music, voice and effects on buses of their own, and the one place where they become a soundtrack.
+namespace sound
+
+@derive(Copy, Eq, Show)
+pub enum Bus { Music, Voice, Effect }
+/// Something laid on the mix, kept so that a checker can say what is wrong with it.
+@derive(Copy, Show)
+pub struct Cue { pub bus: Bus, pub from: f32, pub to: f32 }
+/// A sound file the ad named. `clip` is empty for an optional one that is not there.
+pub struct Named { pub name: str, pub clip: Option<Clip> }
+
+pub struct Mix {
+    /// How long the film is. Nothing is heard after it.
+    pub seconds: f32
+    pub cues: Vec<Cue>
+    pub faults: Vec<str>
+    /// How loud the whole is, in LUFS. -14 to -16 suits every feed.
+    pub target: f32
+    /// How far music gives way under a voice, in decibels.
+    pub duck: f32
+    priv music: Clip
+    priv voice: Clip
+    priv effect: Clip
+    priv files: Vec<Named>
+}
+pub fn Mix.new(seconds: f32, move files: Vec<Named>) -> Mix {
+    Mix { seconds, cues: [], faults: [], target: -16.0, duck: -11.0, music: silence(seconds), voice: silence(seconds), effect: silence(seconds), files: move files }
+}
+/// A file by the name the ad gives it. `.None` for an optional file that is not there yet, which is how a
+/// film plays before its voice is recorded.
+pub fn Mix.file(mut m: Mix, name: str) -> Option<Clip> {
+    for f in m.files { if f.name == name { return if f.clip is .Some(c) { .Some(c.clone()) } else { .None } } }
+    m.faults.push("no sound is called \"$name\"")
+    .None
+}
+/// Whether there is a second to lay it at. Passes on what is wrong with the clip itself.
+priv fn lands(mut m: Mix, c: Clip, at: f32, what: str) -> bool {
+    for f in c.faults { m.faults.push(f.clone()) }
+    if !std.f32.is_nan(at) { return true }
+    m.faults.push("$what is laid at no second; is a scene misspelt in `reel.at`?")
+    false
+}
+priv fn note(mut m: Mix, bus: Bus, at: f32, long: f32) { m.cues.push(Cue { bus, from: at, to: at + long }) }
+/// Lays a bed. It fades out over the last half second of the film if it runs that long.
+pub fn Mix.bed(mut m: Mix, c: Clip, at: f32, gain: f32) {
+    if !lands(mut m, c, at, "a bed") { return }
+    let c = c.part(0.0, m.seconds - at)
+    if at + c.seconds() > m.seconds - 0.05 { c.fade(0.0, 0.5) }
+    note(mut m, .Music, at, c.seconds())
+    m.music.lay(c, at, gain, 0.0)
+}
+/// Lays someone speaking. Everything on the music bus gives way.
+pub fn Mix.speak(mut m: Mix, c: Clip, at: f32, gain: f32) {
+    if !lands(mut m, c, at, "a voice") { return }
+    note(mut m, .Voice, at, c.seconds())
+    m.voice.lay(c, at, gain, 0.0)
+}
+/// Lays an effect so that its first sample is at second `at`.
+pub fn Mix.hit(mut m: Mix, c: Clip, at: f32, gain: f32, pan: f32) {
+    if !lands(mut m, c, at, "an effect") { return }
+    note(mut m, .Effect, at, 0.0)
+    m.effect.lay(c, at, gain, pan)
+}
+
+/// A finished soundtrack and what was measured on it.
+pub struct Master {
+    pub clip: Clip
+    /// Loudness as BS.1770 measures it, or -100 for silence.
+    pub lufs: f32
+    /// The loudest sample, in decibels below full.
+    pub peak: f32
+}
+/// Ducks, adds up, brings to `target` and keeps under -1.5 dB. A mix of effects alone keeps the levels it
+/// was given: turning up a few clicks to the loudness of a song would only turn up the room.
+pub fn Mix.master(m: Mix) -> Master {
+    let out = silence(m.seconds)
+    let n = out.l.len()
+    let near = level(m.voice)
+    let low = db(m.duck)
+    let k: f32 = 1.0
+    for i in 0..n {
+        let want: f32 = if near[i] > 0.012 { low } else { 1.0 }
+        // Down within 40 ms, back up within half a second.
+        k += (want - k) * (if want < k { 0.000_5 } else { 0.000_05 })
+        out.l[i] = m.music.l[i] * k + m.voice.l[i] + m.effect.l[i]
+        out.r[i] = m.music.r[i] * k + m.voice.r[i] + m.effect.r[i]
+    }
+    let now = loudness(out)
+    if now > -70.0 && (!m.music.is_silent() || !m.voice.is_silent()) {
+        let g = db(std.num.min(24.0, m.target - now))
+        for i in 0..n {
+            out.l[i] *= g
+            out.r[i] *= g
+        }
+    }
+    limit(mut out, db(-1.5))
+    let p = out.peak()
+    Master { lufs: loudness(out), peak: if p <= 0.0 { -100.0 } else { 20.0 * std.f32.log10(p) }, clip: move out }
+}
+/// How loud it is about now, looking 60 ms ahead so that the music is down when the voice begins.
+priv fn level(c: Clip) -> Vec<f32> {
+    let n = c.l.len()
+    let ahead = samples(0.06)
+    let out: Vec<f32> = Vec.filled(n, 0.0f32)
+    let e: f32 = 0.0
+    for i in 0..n {
+        let j = std.num.min(n - 1, i + ahead)
+        let x = std.num.max(std.f32.abs(c.l[j]), std.f32.abs(c.r[j]))
+        e = if x > e { x } else { e * 0.999_93 }
+        out[i] = e
+    }
+    out
+}
+/// Turns down just before a peak and lets go slowly after it.
+priv fn limit(mut c: Clip, most: f32) {
+    let n = c.l.len()
+    let ahead = samples(0.004)
+    let need: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n { let x = std.num.max(std.f32.abs(c.l[i]), std.f32.abs(c.r[i])); need.push(if x > most { most / x } else { 1.0 }) }
+    // Backwards, so that the way down begins before the peak and has arrived at it.
+    let fall = 1.0 / ahead.to_f32()
+    let g: f32 = 1.0
+    for j in 0..n {
+        let i = n - 1 - j
+        g = std.num.min(need[i], g + fall)
+        need[i] = g
+    }
+    g = 1.0
+    for i in 0..n {
+        g = std.num.min(need[i], g + (1.0 - g) * 0.000_3 + 0.000_002)
+        c.l[i] *= g
+        c.r[i] *= g
+    }
+}
+
+struct Biquad { b0: f64, b1: f64, b2: f64, a1: f64, a2: f64, x1: f64, x2: f64, y1: f64, y2: f64 }
+fn Biquad.pass(mut f: Biquad, x: f64) -> f64 {
+    let y = f.b0 * x + f.b1 * f.x1 + f.b2 * f.x2 - f.a1 * f.y1 - f.a2 * f.y2
+    f.x2 = f.x1
+    f.x1 = x
+    f.y2 = f.y1
+    f.y1 = y
+    y
+}
+/// The two filters of ITU-R BS.1770 at 48 kHz: the head, then the ear's deafness to lows.
+priv fn head() -> Biquad { Biquad { b0: 1.535_124_859_586_97, b1: -2.691_696_189_406_38, b2: 1.198_392_810_852_85, a1: -1.690_659_293_182_41, a2: 0.732_480_774_215_85, x1: 0.0, x2: 0.0, y1: 0.0, y2: 0.0 } }
+priv fn ear() -> Biquad { Biquad { b0: 1.0, b1: -2.0, b2: 1.0, a1: -1.990_047_454_833_98, a2: 0.990_072_250_366_21, x1: 0.0, x2: 0.0, y1: 0.0, y2: 0.0 } }
+/// Integrated loudness in LUFS, gated as BS.1770-4 asks; -100 for silence or less than 0.4 s.
+pub fn loudness(c: Clip) -> f32 {
+    let quarter = 4800u64
+    let sums: Vec<f64> = []
+    for side in 0..2u32 {
+        let (f, g) = (head(), ear())
+        let sum: f64 = 0.0
+        for i in 0..c.l.len() {
+            let y = g.pass(f.pass((if side == 0 { c.l[i] } else { c.r[i] }).to_f64()))
+            sum += y * y
+            if (i + 1) % quarter == 0 {
+                let b = i / quarter
+                if side == 0 { sums.push(sum) } else { sums[b] += sum }
+                sum = 0.0
+            }
+        }
+    }
+    let blocks: Vec<f64> = []
+    for i in 3..std.num.max(3u64, sums.len()) { blocks.push((sums[i] + sums[i - 1] + sums[i - 2] + sums[i - 3]) / 19200.0) }
+    let first = mean_over(blocks, in_lufs_back(-70.0))
+    if first <= 0.0 { return -100.0 }
+    let all = mean_over(blocks, std.num.max(in_lufs_back(-70.0), first * 0.1))
+    if all <= 0.0 { -100.0 } else { (-0.691 + 10.0 * std.f64.log10(all)).to_f32() }
+}
+priv fn in_lufs_back(l: f64) -> f64 { std.f64.pow(10.0, (l + 0.691) / 10.0) }
+priv fn mean_over(blocks: Vec<f64>, least: f64) -> f64 {
+    let sum: f64 = 0.0
+    let n: f64 = 0.0
+    for b in blocks { if b > least { sum += b; n += 1.0 } }
+    if n == 0.0 { 0.0 } else { sum / n }
+}

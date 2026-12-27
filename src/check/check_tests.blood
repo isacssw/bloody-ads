@@ -1,0 +1,172 @@
+/// One small ad that passes, and for every rule the same ad with one fault, which must trip that rule
+/// and no other.
+namespace check
+
+priv fn kit() -> board.Kit needs { std.sys.Fs } fails { board.Error, std.sys.IoError } {
+    let k = board.Kit.new()
+    k.add_face("sans", std.sys.Fs.read("brands/faces/Figtree.ttf")?)?
+    let px: Vec<u8> = []
+    for _ in 0..40000u32 { px.push(200); px.push(40); px.push(40); px.push(255) }
+    let p = pix.png_of(pix.Pixels { w: 200, h: 200, rgba: px, opaque: true }) ?? fail board.Error { detail: "no png" }
+    k.add_photo("thing", p)?
+    k
+}
+priv fn sans() -> board.Type { board.Type { face: "sans", wght: 700.0 } }
+priv const INK: u32 = 0x111111
+priv fn words(mut b: board.Board, role: board.Role, text: str, size: f32, x: f32, y: f32, color: u32) {
+    let s = b.set(sans(), text, size, core.rect(b.safe.l + x, b.safe.t + y, 900.0, 200.0))
+    b.ink(role, s, board.hex(color))
+}
+/// Everything but the fault. `part` says which piece the faulty ad draws itself.
+priv fn good(mut b: board.Board, part: str) {
+    b.fill(b.frame, 0.0, board.hex(0xffffff))
+    if part != "head" { words(mut b, .Headline, "A clear head", 110.0, 0.0, 0.0, INK) }
+    if part != "support" { words(mut b, .Support, "Said in one line", 50.0, 0.0, 200.0, INK) }
+    if part != "thing" { let p = b.photo("thing"); b.place(p, core.rect(b.safe.l, b.safe.t + 300.0, 180.0, 180.0), board.As { role: .Product, text: "thing" }) }
+    if part != "cta" { words(mut b, .Cta, "Buy it", 50.0, 0.0, 600.0, INK) }
+    if part != "brand" { words(mut b, .Brand, "Brand", 60.0, 600.0, 600.0, INK) }
+}
+priv struct Sketch { ad: board.Ad, draw: fn(mut board.Board) -> (), controls: fn(mut core.Controls) -> () }
+impl board.Art for Sketch {
+    fn controls(art: Sketch, mut c: core.Controls) { let f = art.controls; f(mut c) }
+    fn draw(art: Sketch, mut b: board.Board) { let f = art.draw; f(mut b) }
+}
+priv fn none(mut _c: core.Controls) {}
+priv fn ad(draw: fn(mut board.Board) -> ()) -> Sketch { Sketch { ad: board.Ad { name: "probe", idea: "", faces: [] }, draw, controls: none } }
+priv fn film(seconds: f32, poster: f32, draw: fn(mut board.Board) -> ()) -> Sketch {
+    let s = ad(draw)
+    s.ad.motion = .Some(board.Motion { seconds, poster })
+    s
+}
+/// The rules an ad trips on the square, each once.
+priv fn tripped(a: Sketch) -> Vec<str> needs { std.sys.Fs } fails { board.Error, std.sys.IoError } {
+    let k = kit()?
+    let c = core.Controls.new()
+    Sketch.controls(a, mut c)
+    let out: Vec<str> = []
+    let .Some(f) = core.format_named("1x1") else { return out }
+    for x in review(a, a.ad, c, f, mut k) { if !out.contains(x.rule) { out.push(x.rule.clone()) } }
+    out
+}
+
+test "the ad without a fault passes, still and moving" { provide { std.sys.Host } {
+    assert tripped(ad({ mut b => good(mut b, "") }))? == []
+    assert tripped(film(8.0, 7.0, { mut b => good(mut b, "") }))? == []
+} }
+test "safe-zone" { provide { std.sys.Host } { assert tripped(ad({ mut b => good(mut b, "cta"); words(mut b, .Cta, "Buy it", 50.0, -40.0, 600.0, INK) }))? == ["safe-zone"] } }
+test "overlap, which is also a word painted over a word" { provide { std.sys.Host } {
+    let got = tripped(ad({ mut b => good(mut b, "support"); words(mut b, .Support, "Said in one line", 50.0, 0.0, 580.0, INK) }))?
+    for x in got { assert x == "overlap" || x == "covered" || x == "contrast" }
+    assert got.contains("overlap") && got.contains("covered")
+} }
+test "contrast" { provide { std.sys.Host } { assert tripped(ad({ mut b => good(mut b, "support"); words(mut b, .Support, "Said in one line", 50.0, 0.0, 200.0, 0x999999) }))? == ["contrast"] } }
+test "contrast is measured against a picture, not the ground" { provide { std.sys.Host } {
+    assert tripped(ad({ mut b =>
+        good(mut b, "support")
+        b.fill(core.rect(b.safe.l, b.safe.t + 180.0, 500.0, 80.0), 0.0, board.hex(0x222222))
+        words(mut b, .Support, "Said in one line", 50.0, 0.0, 200.0, INK)
+    }))? == ["contrast"]
+} }
+test "feed-size" { provide { std.sys.Host } { assert tripped(ad({ mut b => good(mut b, "support"); words(mut b, .Support, "Said in one line", 24.0, 0.0, 200.0, INK) }))? == ["feed-size"] } }
+test "hierarchy" { provide { std.sys.Host } { assert tripped(ad({ mut b => good(mut b, "support"); words(mut b, .Support, "Said in one line", 90.0, 0.0, 180.0, INK) }))? == ["hierarchy"] } }
+test "word-budget" { provide { std.sys.Host } {
+    assert tripped(ad({ mut b => good(mut b, "support"); words(mut b, .Support, "one two three four five six\na b c d e f g h i j k l m n\no p q r s t u v w x y z", 36.0, 0.0, 170.0, INK) }))? == ["word-budget"]
+} }
+test "clipped-subject, unless it is meant" { provide { std.sys.Host } {
+    assert tripped(ad({ mut b => good(mut b, "thing"); let p = b.photo("thing"); b.place(p, core.rect(960.0, 400.0, 180.0, 180.0), board.As { role: .Product, text: "thing" }) }))? == ["clipped-subject"]
+    assert tripped(ad({ mut b => good(mut b, "thing"); let p = b.photo("thing"); b.place(p, core.rect(960.0, 400.0, 180.0, 180.0), board.As { role: .Product, text: "thing", bleed: true }) }))? == []
+} }
+test "clipped-text" { provide { std.sys.Host } {
+    assert tripped(ad({ mut b => good(mut b, "support"); b.within(core.rect(b.safe.l, b.safe.t + 180.0, 200.0, 90.0), 0.0) { mut b => words(mut b, .Support, "Said in one line", 50.0, 0.0, 200.0, INK) } }))? == ["clipped-text"]
+} }
+test "covered" { provide { std.sys.Host } { assert tripped(ad({ mut b => good(mut b, ""); b.fill(core.rect(b.safe.l, b.safe.t + 180.0, 90.0, 90.0), 0.0, board.hex(0xff0000)) }))? == ["covered"] } }
+test "clear-space" { provide { std.sys.Host } {
+    assert tripped(ad({ mut b => good(mut b, "brand"); b.claim(core.rect(b.safe.l + 160.0, b.safe.t + 590.0, 100.0, 50.0), board.As { role: .Brand, text: "logo", clear: 60.0 }) }))? == ["clear-space"]
+} }
+test "missing-glyph" { provide { std.sys.Host } { assert tripped(ad({ mut b => good(mut b, "support"); words(mut b, .Support, "Said 漢 once", 50.0, 0.0, 200.0, INK) }))? == ["missing-glyph"] } }
+test "upscaled" { provide { std.sys.Host } {
+    assert tripped(ad({ mut b => good(mut b, "thing"); let p = b.photo("thing"); b.place(p, core.rect(200.0, 350.0, 260.0, 260.0), board.As { role: .Product, text: "thing" }) }))? == ["upscaled"]
+} }
+test "missing-role" { provide { std.sys.Host } { assert tripped(ad({ mut b => good(mut b, "cta") }))? == ["missing-role"] } }
+test "faint" { provide { std.sys.Host } {
+    assert tripped(ad({ mut b => good(mut b, "support"); b.group(board.Pose { alpha: 0.8 }) { mut b => words(mut b, .Support, "Said in one line", 50.0, 0.0, 200.0, INK) } }))? == ["faint"]
+} }
+test "length" { provide { std.sys.Host } { assert tripped(film(4.0, 3.0, { mut b => good(mut b, "") }))? == ["length"] } }
+test "poster" { provide { std.sys.Host } { assert tripped(film(8.0, 9.0, { mut b => good(mut b, "") }))? == ["poster"] } }
+test "hook" { provide { std.sys.Host } { assert tripped(film(8.0, 7.0, { mut b => if b.t > 1.0 { good(mut b, "") } }))? == ["hook"] } }
+test "read-time" { provide { std.sys.Host } {
+    assert tripped(film(8.0, 2.0, { mut b => good(mut b, if b.t > 1.9 && b.t < 2.4 { "" } else { "support" }) }))? == ["read-time"]
+} }
+test "a mark on its way is left alone until it stands" { provide { std.sys.Host } {
+    assert tripped(film(8.0, 7.0, { mut b => good(mut b, "support"); words(mut b, .Support, "Said in one line", 50.0, -900.0 * (1.0 - core.span(0.0, 0.7).eased(b.t, .Out)), 200.0, INK) }))? == []
+} }
+test "control" { provide { std.sys.Host } {
+    assert tripped(ad({ mut b => good(mut b, ""); let _ = b.say("nobody") }))? == ["control"]
+    assert tripped(Sketch { controls: { mut c => c.text("h", "one two three", 2, "") }, ..ad({ mut b => good(mut b, "") }) })? == ["control"]
+} }
+test "face" { provide { std.sys.Host } { assert tripped(ad({ mut b => good(mut b, ""); let _ = b.set(board.Type { face: "serif" }, "x", 10.0, b.safe) }))? == ["face"] } }
+test "picture" { provide { std.sys.Host } { assert tripped(ad({ mut b => good(mut b, ""); let _ = b.photo("nobody") }))? == ["picture"] } }
+test "no-room" { provide { std.sys.Host } { assert tripped(ad({ mut b => good(mut b, ""); let _ = b.fit(sans(), "words", core.rect(0.0, 0.0, 0.0, 50.0), 1, 50.0) }))? == ["no-room"] } }
+test "path" { provide { std.sys.Host } { assert tripped(ad({ mut b => good(mut b, ""); b.path("M0 0 L", 1.0, 1.0, b.safe, 0.0, board.hex(INK)) }))? == ["path"] } }
+
+priv fn cut(f: (mut core.Reel) -> ()) -> core.Reel { let r = core.Reel.new(); f(mut r); r }
+priv fn spot(reel: core.Reel, draw: fn(mut board.Board) -> ()) -> Sketch {
+    let s = ad(draw)
+    s.ad.film = .Some(board.Film { reel: core.Reel { scenes: [core.Scene { name: x.name.clone(), ..x } for x in reel.scenes] }, poster: reel.seconds() - 1.0 })
+    s
+}
+priv fn sound_cut() -> core.Reel { cut() { mut r => r.cut("a", .Hook, 3.0); r.join("b", .Body, 5.0, .Dissolve, 0.4); r.cut("c", .Cta, 4.0) } }
+test "a film with a hook, a case and a call passes" { provide { std.sys.Host } { assert tripped(spot(sound_cut(), { mut b => good(mut b, "") }))? == [] } }
+test "acts" { provide { std.sys.Host } {
+    let plain: fn(mut board.Board) -> () = { mut b => good(mut b, "") }
+    assert tripped(spot(cut() { mut r => r.cut("a", .Body, 6.0); r.cut("b", .Cta, 6.0) }, plain))? == ["acts"]
+    assert tripped(spot(cut() { mut r => r.cut("a", .Hook, 4.0); r.cut("b", .Cta, 8.0) }, plain))? == ["acts"]
+    assert tripped(spot(cut() { mut r => r.cut("a", .Hook, 6.0); r.cut("b", .Body, 4.0); r.cut("c", .Cta, 4.0) }, plain))? == ["acts"]
+    assert tripped(spot(cut() { mut r => r.cut("a", .Hook, 4.0); r.cut("b", .Body, 8.0) }, plain))? == ["acts"]
+} }
+test "scene-length" { provide { std.sys.Host } {
+    let plain: fn(mut board.Board) -> () = { mut b => good(mut b, "") }
+    assert tripped(spot(cut() { mut r => r.cut("a", .Hook, 4.0); r.cut("b", .Body, 0.5); r.cut("c", .Cta, 8.0) }, plain))? == ["scene-length"]
+    assert tripped(spot(cut() { mut r => r.cut("a", .Hook, 4.0); r.cut("b", .Body, 11.0); r.cut("c", .Cta, 4.0) }, plain))? == ["scene-length"]
+} }
+test "length of a film, and a film that is also a motion" { provide { std.sys.Host } {
+    let plain: fn(mut board.Board) -> () = { mut b => good(mut b, "") }
+    assert tripped(spot(cut() { mut r => r.cut("a", .Hook, 2.0); r.cut("b", .Body, 3.0); r.cut("c", .Cta, 3.0) }, plain))? == ["length"]
+    let both = spot(sound_cut(), plain)
+    both.ad.motion = .Some(board.Motion { seconds: 8.0, poster: 7.0 })
+    assert tripped(both)? == ["length"]
+} }
+test "end-card" { provide { std.sys.Host } {
+    assert tripped(spot(sound_cut(), { mut b => good(mut b, "cta"); words(mut b, .Cta, "Buy it", 50.0, if b.t > 11.2 { (b.t - 11.2) * 200.0 } else { 0.0 }, 600.0, INK) }))? == ["end-card"]
+} }
+test "scenes that change places are not held to the rules for things at rest" { provide { std.sys.Host } {
+    let r = cut() { mut r => r.cut("a", .Hook, 3.0); r.join("b", .Body, 5.0, .Wipe { x: 1.0, y: 0.0 }, 0.8); r.join("c", .Cta, 4.0, .Cover { x: 0.0, y: -1.0 }, 0.8) }
+    assert tripped(spot(r, { mut b =>
+        let r = cut() { mut r => r.cut("a", .Hook, 3.0); r.join("b", .Body, 5.0, .Wipe { x: 1.0, y: 0.0 }, 0.8); r.join("c", .Cta, 4.0, .Cover { x: 0.0, y: -1.0 }, 0.8) }
+        b.play(r) { mut b, _ => good(mut b, "") }
+    }))? == []
+} }
+test "flash" {
+    let calm: Vec<f32> = [if i < 30 { 0.1 } else { 0.9 } for i in 0..60u32]
+    assert flashes(calm, 30) == 0
+    let strobe: Vec<f32> = [if i / 3 % 2 == 0 { 0.1 } else { 0.9 } for i in 0..60u32]
+    assert flashes(strobe, 30) >= 4
+    let small: Vec<f32> = [if i / 3 % 2 == 0 { 0.5 } else { 0.55 } for i in 0..60u32]
+    assert flashes(small, 30) == 0 && flashes([], 30) == 0
+}
+priv fn heard(f: (mut sound.Mix) -> ()) -> Vec<str> {
+    let m = sound.Mix.new(6.0, [])
+    f(mut m)
+    let done = m.master()
+    [x.rule.clone() for x in listen(m, done)]
+}
+priv fn talk(seconds: f32) -> sound.Clip { let c = sound.silence(seconds); c.lay(sound.whoosh(seconds), 0.0, 0.0, 0.0); c }
+test "sound, voice and loudness" {
+    assert heard({ mut m => m.speak(talk(2.0), 0.5, 0.0); m.speak(talk(2.0), 3.0, 0.0); m.hit(sound.click(), 1.0, 0.0, 0.0) }) == []
+    assert heard({ mut _m => {} }) == []
+    assert heard({ mut m => let _ = m.file("nobody") }) == ["sound"]
+    assert heard({ mut m => m.hit(sound.click(), 7.0, 0.0, 0.0) }) == ["sound"]
+    assert heard({ mut m => m.speak(talk(2.0), 0.5, 0.0); m.speak(talk(2.0), 2.0, 0.0) }) == ["voice"]
+    assert heard({ mut m => m.speak(talk(2.0), 5.0, 0.0) }) == ["voice"]
+    assert heard({ mut m => m.target = -40.0; m.speak(talk(4.0), 0.5, 0.0) }) == ["loudness"]
+}

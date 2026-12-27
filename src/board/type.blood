@@ -1,0 +1,295 @@
+/// Type set by its ink: shaped once, broken evenly, sized to fit, hung on the visible edge of its first
+/// stem, and measured from cap height to baseline.
+namespace board
+
+@derive(Copy, Eq, Show)
+pub enum Align { Left, Center, Right }
+
+/// What a block comes apart into. Set by `.Letter`, every letter is a "word" of its `words`, so all that
+/// moves or colours words does the same for letters. Lines still break between words.
+@derive(Copy, Eq, Show)
+pub enum Split { Word, Letter }
+
+/// How words are set. Axes left at 0 stay where the font's designer put them; `opsz` follows the size.
+pub struct Type {
+    pub face: str
+    pub wght: f32 = 0.0
+    pub wdth: f32 = 0.0
+    pub opsz: f32 = 0.0
+    /// Between letters, in ems.
+    pub track: f32 = 0.0
+    /// Baseline to baseline, in ems.
+    pub lead: f32 = 1.1
+    pub align: Align = .Left
+    /// Figures of one width, so counting numbers do not shake.
+    pub tabular: bool = false
+    pub split: Split = .Word
+}
+
+/// One word where it stands, so it can be coloured or moved alone.
+pub struct Word { pub text: str, pub line: u64, pub box: core.Rect, priv path: gfx.Path }
+/// Set lines, measured and not yet drawn. `box` runs from the cap height of the first line to the
+/// baseline of the last, and from the first ink to the last.
+pub struct Block { pub text: str, pub size: f32, pub box: core.Rect, pub lines: u64, pub lead: f32, pub words: Vec<Word>, priv missing: bool = false }
+
+pub fn Block.moved(s: Block, dx: f32, dy: f32) -> Block { s.placed(1.0, dx, dy) }
+/// Scaled from the canvas's corner by `k`, then moved.
+pub fn Block.placed(s: Block, k: f32, dx: f32, dy: f32) -> Block {
+    let m = gfx.scale_translate(k, k, dx, dy)
+    Block {
+        text: s.text.clone(), size: s.size * k, box: scaled(s.box, k, dx, dy), lines: s.lines, lead: s.lead * k, missing: s.missing
+        words: [Word { text: w.text.clone(), line: w.line, box: scaled(w.box, k, dx, dy), path: w.path.transformed(m) } for w in s.words]
+    }
+}
+priv fn scaled(r: core.Rect, k: f32, dx: f32, dy: f32) -> core.Rect { core.Rect { l: r.l * k + dx, t: r.t * k + dy, r: r.r * k + dx, b: r.b * k + dy } }
+/// With its ink in the middle of `r`.
+pub fn Block.centered(s: Block, r: core.Rect) -> Block { s.moved(r.cx() - s.box.cx(), r.cy() - s.box.cy()) }
+/// With its last baseline on `y`.
+pub fn Block.on(s: Block, y: f32) -> Block { s.moved(0.0, y - s.box.b) }
+/// One word as a block of its own, where it stands.
+pub fn Block.word(s: Block, i: u64) -> Block {
+    let w = s.words[i]
+    Block { text: w.text.clone(), size: s.size, box: w.box, lines: 1, lead: s.lead, missing: s.missing, words: [Word { text: w.text.clone(), line: 0, box: w.box, path: w.path.clone() }] }
+}
+/// Baseline of line `i`.
+pub fn Block.baseline(s: Block, i: u64) -> f32 { s.box.b - (s.lines - 1 - i).to_f32() * s.lead }
+/// The box of line `i`, from its first ink to its last.
+pub fn Block.line(s: Block, i: u64) -> core.Rect {
+    let r = core.rect(0.0, 0.0, 0.0, 0.0)
+    for w in s.words { if w.line == i { r = r.join(w.box) } }
+    r
+}
+
+/// The place of a font on its axes for this type at `size`.
+priv fn cut_of(mut k: Kit, ty: Type, size: f32) -> Option<u64> {
+    let .Some(f) = k.faces.find_index({ l => l.name == ty.face }) else { return .None }
+    let set: Vec<(u32, f32)> = []
+    let key = "$f"
+    for a in k.faces[f].axes {
+        let want: f32 = if a.tag == ot.tag("wght") { ty.wght } else if a.tag == ot.tag("wdth") { ty.wdth } else if a.tag == ot.tag("opsz") {
+            // As a reader holds it: a 1080 px canvas is some 390 px wide on a phone.
+            if ty.opsz > 0.0 { ty.opsz } else { std.f32.round(size * 0.4) }
+        } else { 0.0 }
+        if want <= 0.0 { continue }
+        let v = std.num.min(a.max, std.num.max(a.min, want))
+        set.push((a.tag, v))
+        key = "$key ${a.tag}=$v"
+    }
+    if k.cuts.find_index({ c => c.key == key }) is .Some(i) { return .Some(i) }
+    let at = k.faces[f].file.instance(set)
+    let m = k.faces[f].file.metrics(at, 1.0)
+    k.cuts.push(Cut { key: move key, face: f, at: move at, cap: m.cap_height, ex: m.x_height })
+    .Some(k.cuts.len() - 1)
+}
+
+priv fn trace(o: ot.Outline, mut p: gfx.Path, k: f32, x: f32, y: f32) {
+    let i: u64 = 0
+    let q = o.points
+    for v in o.verbs {
+        if v == ot.MOVE { p.move_to(x + q[i] * k, y - q[i + 1] * k); i += 2 }
+        if v == ot.LINE { p.line_to(x + q[i] * k, y - q[i + 1] * k); i += 2 }
+        if v == ot.QUAD { p.quad_to(x + q[i] * k, y - q[i + 1] * k, x + q[i + 2] * k, y - q[i + 3] * k); i += 4 }
+        if v == ot.CUBIC { p.cubic_to(x + q[i] * k, y - q[i + 1] * k, x + q[i + 2] * k, y - q[i + 3] * k, x + q[i + 4] * k, y - q[i + 5] * k); i += 6 }
+        if v == ot.CLOSE { p.close() }
+    }
+}
+priv fn letter_at(s: str, from: u64) -> str {
+    let to = from + 1
+    while to < s.len() && !s.is_char_boundary(to) { to += 1 }
+    s[from..to].clone()
+}
+/// Shapes one line and takes it apart into words. Keeps it, since the next frame will ask again.
+priv fn line_of(mut k: Kit, cut: u64, ty: Type, text: str) -> str {
+    let letters = ty.split == .Letter
+    let key = "$cut|${ty.track}|${ty.tabular}|$letters|$text"
+    if k.lines.contains(key) { return key }
+    let f = k.cuts[cut].face
+    let unit = 1.0 / k.faces[f].file.units_per_em.to_f32()
+    let on: Vec<ot.Feature> = [ot.Feature { tag: ot.tag("kern") }]
+    if ty.tabular { on.push(ot.Feature { tag: ot.tag("tnum") }) }
+    // A ligature cannot come apart.
+    if letters { on.push(ot.Feature { tag: ot.tag("liga"), value: 0 }) }
+    let glyphs = k.shapers[f].shape(k.faces[f].file, k.cuts[cut].at, text, 0, text.len(), ot.Options { size: 1.0, script: ot.tag("Latn"), features: on.view_of() })
+    let pieces: Vec<Piece> = []
+    if !letters { for w in text.split(" ") { if !w.is_empty() { pieces.push(Piece { text: w.clone(), l: 0.0, r: 0.0, path: gfx.Path.new() }) } } }
+    let last_at: u64 = std.u64.MAX
+    let missing = false
+    let o = ot.Outline.new()
+    let pen: f32 = 0.0
+    for g in glyphs {
+        // The word a glyph belongs to is the number of words that begin at or before it, less one.
+        let at = g.cluster.to_u64()
+        let n: u64 = 0
+        if letters {
+            // Glyphs of one letter, such as an accent and what it stands on, stay together.
+            if text.byte(at) != ' ' && at != last_at { pieces.push(Piece { text: letter_at(text, at), l: 0.0, r: 0.0, path: gfx.Path.new() }) }
+            last_at = at
+            n = pieces.len()
+        } else { for i in 0..std.num.min(at + 1, text.len()) { if text.byte(i) != ' ' && (i == 0 || text.byte(i - 1) == ' ') { n += 1 } } }
+        if g.id == 0 { missing = true }
+        if n > 0 && text.byte(at) != ' ' && k.faces[f].file.outline(k.cuts[cut].at, g.id, mut o) { trace(o, mut pieces[n - 1].path, unit, pen + g.dx, g.dy) }
+        pen += g.ax + ty.track
+    }
+    let l: f32 = 1.0e9
+    let r: f32 = -1.0e9
+    for p in mut pieces {
+        let b = p.path.bounds()
+        p.l = b.l
+        p.r = b.r
+        l = std.num.min(l, b.l)
+        r = std.num.max(r, b.r)
+    }
+    for p in mut pieces {
+        p.path = p.path.transformed(gfx.Matrix.translate(- l, 0.0))
+        p.l -= l
+        p.r -= l
+    }
+    k.lines.insert(key.clone(), Line { wide: std.num.max(0.0, r - l), pieces: move pieces, missing })
+    key
+}
+priv fn wide_of(mut k: Kit, cut: u64, ty: Type, text: str) -> f32 {
+    let key = line_of(mut k, cut, ty, text)
+    match k.lines.get_view(key) { .Some(l) => l.wide, .None => 0.0 }
+}
+/// Fills lines up to `most` ems, one word at a time.
+priv fn fill(words: Vec<str>, wide: Vec<f32>, space: f32, most: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    let run: f32 = 0.0
+    for i in 0..words.len() {
+        if out.len() > 0 && run + space + wide[i] <= most {
+            let last = out.len() - 1
+            out[last] = "${out[last]} ${words[i]}"
+            run += space + wide[i]
+        } else {
+            out.push(words[i].clone())
+            run = wide[i]
+        }
+    }
+    out
+}
+/// The break into at most `n` lines whose longest line is shortest.
+priv fn even(words: Vec<str>, wide: Vec<f32>, space: f32, n: u64) -> Vec<str> {
+    let lo: f32 = 0.0
+    let hi: f32 = 0.0
+    for w in wide { hi += w + space; lo = std.num.max(lo, w) }
+    let best = fill(words, wide, space, hi)
+    if fill(words, wide, space, lo).len() <= n { return fill(words, wide, space, lo) }
+    for _ in 0..24u32 {
+        let mid = (lo + hi) * 0.5
+        let got = fill(words, wide, space, mid)
+        if got.len() <= n { hi = mid; best = got } else { lo = mid }
+    }
+    best
+}
+priv fn words_and_widths(mut k: Kit, cut: u64, ty: Type, text: str) -> (Vec<str>, Vec<f32>, f32) {
+    let words = [w.clone() for w in text.split(" ") if !w.is_empty()]
+    let wide: Vec<f32> = []
+    for w in words { wide.push(wide_of(mut k, cut, ty, w)) }
+    let space = wide_of(mut k, cut, ty, "n n") - 2.0 * wide_of(mut k, cut, ty, "n")
+    (move words, move wide, space)
+}
+/// Puts lines where they belong. `room` gives the top, and the edge or the middle to hang on.
+priv fn lay(mut k: Kit, cut: u64, ty: Type, text: str, lines: Vec<str>, size: f32, room: core.Rect) -> Block {
+    let cap = k.cuts[cut].cap
+    let keys: Vec<str> = []
+    for l in lines { keys.push(line_of(mut k, cut, ty, l)) }
+    let box = core.rect(0.0, 0.0, 0.0, 0.0)
+    let words: Vec<Word> = []
+    let missing = false
+    for i in 0..keys.len() {
+        let .Some(l) = k.lines.get_view(keys[i]) else { continue }
+        missing = missing || l.missing
+        let w = l.wide * size
+        let x = match ty.align { .Left => room.l, .Center => room.cx() - w * 0.5, .Right => room.r - w }
+        let y = room.t + (cap + ty.lead * i.to_f32()) * size
+        let m = gfx.scale_translate(size, size, x, y)
+        for p in l.pieces {
+            let at = core.Rect { l: x + p.l * size, t: y - cap * size, r: x + p.r * size, b: y }
+            box = box.join(at)
+            words.push(Word { text: p.text.clone(), line: i, box: at, path: p.path.transformed(m) })
+        }
+    }
+    Block { text: text.replace("\n", " "), size, box, lines: keys.len(), lead: ty.lead * size, words: move words, missing }
+}
+priv fn nothing(text: str) -> Block { Block { text: text.clone(), size: 0.0, box: core.rect(0.0, 0.0, 0.0, 0.0), lines: 0, lead: 0.0, words: [] } }
+
+/// The largest setting of `text` inside `room`, in at most `lines` lines broken as evenly as they can
+/// be and never larger than `most`. A line break in the text is kept, and then `lines` does not count.
+pub fn Board.fit(mut b: Board, ty: Type, text: str, room: core.Rect, lines: u64, most: f32) -> Block {
+    let size = most
+    let best = nothing(text)
+    // The optical size follows the size, which follows the widths: three rounds settle it.
+    for _ in 0..3u32 {
+        let .Some(cut) = cut_of(mut b.kit, ty, size) else {
+            b.fault("face", "no face is called \"${ty.face}\"")
+            return nothing(text)
+        }
+        let cap = b.kit.cuts[cut].cap
+        let tries: Vec<Vec<str>> = []
+        if text.contains("\n") { tries.push(text.split("\n")) } else {
+            let (words, wide, space) = words_and_widths(mut b.kit, cut, ty, text)
+            for n in 1..=std.num.max(1, std.num.min(lines, words.len())) { tries.push(even(words, wide, space, n)) }
+        }
+        let found: f32 = 0.0
+        let pick: u64 = 0
+        for i in 0..tries.len() {
+            let widest: f32 = 0.0
+            for l in tries[i] { widest = std.num.max(widest, wide_of(mut b.kit, cut, ty, l)) }
+            let tall = cap + ty.lead * (tries[i].len() - 1).to_f32()
+            if widest <= 0.0 { continue }
+            let s = std.num.min(most, std.num.min(room.w() / widest, room.h() / tall))
+            if s > found { found = s; pick = i }
+        }
+        if found <= 0.0 {
+            b.fault("no-room", "\"$text\" has no room")
+            return nothing(text)
+        }
+        best = lay(mut b.kit, cut, ty, text, tries[pick], found, room)
+        if std.f32.abs(found - size) < 0.5 { break }
+        size = found
+    }
+    best
+}
+/// `text` at a size of its own, broken where `room` is too narrow. How tall it gets is for you to read
+/// off its `box`.
+pub fn Board.set(mut b: Board, ty: Type, text: str, size: f32, room: core.Rect) -> Block {
+    let .Some(cut) = cut_of(mut b.kit, ty, size) else {
+        b.fault("face", "no face is called \"${ty.face}\"")
+        return nothing(text)
+    }
+    let lines: Vec<str> = []
+    for part in text.split("\n") {
+        let (words, wide, space) = words_and_widths(mut b.kit, cut, ty, part)
+        for l in fill(words, wide, space, room.w() / size) { lines.push(l.clone()) }
+    }
+    lay(mut b.kit, cut, ty, text, lines, size, room)
+}
+/// `k` of the way to the same words set another way: each word travels and grows on its own.
+pub fn Block.toward(s: Block, o: Block, k: f32) -> Block {
+    if s.words.len() != o.words.len() || k <= 0.0 { return s.clone() }
+    if k >= 1.0 { return o.clone() }
+    let g = core.mix(1.0, o.size / s.size, k)
+    let box = core.rect(0.0, 0.0, 0.0, 0.0)
+    let words: Vec<Word> = []
+    for i in 0..s.words.len() {
+        let (a, z) = (s.words[i].box, o.words[i].box)
+        let (x, y) = (core.mix(a.l, z.l, k) - a.l * g, core.mix(a.b, z.b, k) - a.b * g)
+        let at = scaled(a, g, x, y)
+        box = box.join(at)
+        words.push(Word { text: s.words[i].text.clone(), line: s.words[i].line, box: at, path: s.words[i].path.transformed(gfx.scale_translate(g, g, x, y)) })
+    }
+    Block { text: s.text.clone(), size: s.size * g, box, lines: s.lines, lead: s.lead * g, words: move words, missing: s.missing }
+}
+/// The words whose numbers are in `keep`, where they stand.
+pub fn Block.only(s: Block, keep: [u64]) -> Block {
+    let box = core.rect(0.0, 0.0, 0.0, 0.0)
+    let words: Vec<Word> = []
+    let text = ""
+    for i in keep {
+        let w = s.words[i]
+        box = box.join(w.box)
+        text = if text == "" { w.text.clone() } else { "$text ${w.text}" }
+        words.push(Word { text: w.text.clone(), line: w.line, box: w.box, path: w.path.clone() })
+    }
+    Block { text, size: s.size, box, lines: s.lines, lead: s.lead, words: move words, missing: s.missing }
+}

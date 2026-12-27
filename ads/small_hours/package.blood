@@ -1,0 +1,7 @@
+/// A film for a deploy tool: something breaks at 3:07 in the morning, and nobody has to get up.
+Package {
+    name: "small_hours"
+    entry: "small_hours.main"
+    caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Scheduler]
+    deps: [Dep { name: "core" }, Dep { name: "sound" }, Dep { name: "board" }, Dep { name: "host", caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Scheduler] }]
+}

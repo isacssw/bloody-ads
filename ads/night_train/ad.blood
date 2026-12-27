@@ -1,0 +1,195 @@
+/// A still. One sleeping-car window: at its left end it is night over one city, at its right end the sun
+/// is up over another's water, and the mountains lie in between. The words stand above the end they mean.
+namespace night_train
+
+pub struct Ad {}
+fn about() -> board.Ad {
+    board.Ad {
+        name: "night_train"
+        idea: "One train window holds the evening you leave and the morning you arrive."
+        faces: [board.FaceFile { name: "wide", file: "faces/Anybody.ttf" }]
+        formats: ["9x16", "4x5", "1x1", "16x9"]
+    }
+}
+fn main() { provide { std.sys.Host, std.tasks.PoolTasks } { host.run(Ad {}, about()) } }
+
+priv const CREAM: u32 = 0xfbeed6
+priv const WALL: u32 = 0x54182a
+priv const WALL_DEEP: u32 = 0x2b0a16
+
+priv fn any(wght: f32, wdth: f32, track: f32, lead: f32) -> board.Type { board.Type { face: "wide", wght, wdth, track, lead } }
+
+impl board.Art for Ad {
+    fn controls(_: Ad, mut c: core.Controls) {
+        c.text("evening", "Lie down\nin Vienna.", 5, "Where the night begins; the line break is kept")
+        c.text("morning", "Get up\nin Venice.", 5, "Where it ends")
+        c.text("offer", "Your own cabin from €89", 6, "What it costs")
+        c.text("cta", "Book a bed", 3, "Call to action")
+    }
+
+    fn draw(_: Ad, mut b: board.Board) {
+        let s = b.safe
+        let (tall, wide) = (b.is(.Tall), b.is(.Wide))
+        b.ground(b.frame, board.hex(WALL), board.hex(WALL_DEEP), 0.62, 0.4, b.frame.h() * 0.8)
+
+        // The window is as wide as the wall allows; a tall canvas has room for the bed under it.
+        let pane = core.Rect {
+            l: b.pick(core.Per { tall: 56.0, portrait: 56.0, square: 56.0, wide: 84.0 }), r: b.frame.r - b.pick(core.Per { tall: 56.0, portrait: 56.0, square: 56.0, wide: 84.0 })
+            t: b.pick(core.Per { tall: 960.0, portrait: 448.0, square: 376.0, wide: 376.0 }), b: b.pick(core.Per { tall: 1400.0, portrait: 1090.0, square: 862.0, wide: 806.0 })
+        }
+
+        // Evening on the left, morning on the right, at one size, on one baseline.
+        let ty = any(800.0, 88.0, -0.03, 0.96)
+        let over = core.Rect { b: pane.t - b.pick(core.Per { tall: 210.0, portrait: 66.0, square: 58.0, wide: 66.0 }), ..s }
+        let (evening, morning) = (b.say("evening"), b.say("morning"))
+        // Side by side where the canvas is wide enough; on a tall one the morning comes after the evening.
+        let (one, two) = if tall { over.cut_top((over.h() - 34.0) * 0.5) } else { over.cut_left(over.w() * 0.5 - 14.0) }
+        let (one, two) = (one, if tall { core.Rect { t: two.t + 34.0, ..two } } else { core.Rect { l: two.l + 28.0, ..two } })
+        let size = std.num.min(b.fit(ty, evening, one, 2, 128.0).size, b.fit(ty, morning, two, 2, 128.0).size)
+        let (e, m) = (b.set(ty, evening, size, core.Rect { r: 4000.0, ..one }), b.set(ty, morning, size, core.Rect { r: 4000.0, ..two }))
+        b.mark(.Headline, "${evening.replace("\n", " ")} ${morning.replace("\n", " ")}") { mut b =>
+            b.ink(.Headline, e.on(one.b), board.hex(0xb7c3fb))
+            b.ink(.Headline, m.moved(s.r - m.box.r, 0.0).on(over.b), board.hex(0xffc58a))
+        }
+
+        window(mut b, pane)
+        if tall { bed(mut b) }
+
+        // The timetable line: who, how much, and the ticket.
+        let foot = b.pick(core.Per { tall: 896.0, portrait: s.b, square: s.b, wide: s.b })
+        let small = b.pick(core.Per { tall: 34.0, portrait: 38.0, square: 34.0, wide: 54.0 })
+        let act = b.set(any(750.0, 100.0, -0.005, 1.0), b.say("cta"), small, s)
+        let pill = core.rect(s.r - act.box.w() - small * 1.7, foot - small * 2.2, act.box.w() + small * 1.7, small * 2.2)
+        b.fill(pill, small * 0.5, board.hex(CREAM))
+        b.ink(.Cta, act.centered(pill), board.hex(WALL_DEEP))
+        let brand = b.set(any(850.0, 140.0, 0.05, 1.0), "VESPER", small * 1.12, s)
+        let offer = b.set(any(500.0, 100.0, 0.0, 1.0), b.say("offer"), small, s)
+        if wide {
+            b.ink(.Brand, brand.moved(0.0, pill.cy() - brand.box.cy()), board.hex(CREAM))
+            b.ink(.Support, offer.moved(brand.box.r - s.l + small * 1.4, pill.cy() - offer.box.cy()), board.hex(0xe5c9b4))
+        } else {
+            b.ink(.Brand, brand.moved(0.0, pill.t - brand.box.t), board.hex(CREAM))
+            b.ink(.Support, offer.on(pill.b), board.hex(0xe5c9b4))
+        }
+        b.grain(0.12)
+    }
+}
+
+/// What lies outside, drawn in fractions of the pane so that it can be any width.
+priv fn window(mut b: board.Board, r: core.Rect) {
+    let round = r.h() * 0.17
+    b.shadow(r.inset(-10.0, -10.0).moved(0.0, 18.0), round, 34.0, board.hex(0x12030a).fade(0.75))
+    b.fill(r.inset(-22.0, -22.0), round + 22.0, board.hex(0xc98f4c))
+    b.wash(r.inset(-22.0, -22.0), round + 22.0, board.hex(0xf4cf92), board.hex(0x8c5a28), 0.0, 0.0, 0.15, 1.0)
+    b.fill(r.inset(-9.0, -9.0), round + 9.0, board.hex(0x1a0710))
+    b.within(r, round) { mut b =>
+        let (w, h) = (r.w(), r.h())
+        let night = board.hex(0x0d1440)
+        let sky: [board.Color; 5] = [night, board.hex(0x27276c), board.hex(0x80467f), board.hex(0xf0855c), board.hex(0xffd492)]
+        for i in 0..4u64 { b.wash(core.rect(r.l + w * 0.25 * i.to_f32() - 1.0, r.t, w * 0.25 + 2.0, h), 0.0, sky[i], sky[i + 1], 0.0, 0.0, 1.0, 0.0) }
+        for i in 0..70u32 {
+            let (x, y) = (core.dice(i * 3 + 1) * 0.5, core.dice(i * 3 + 2) * 0.62)
+            b.disc(r.l + w * x, r.t + h * y, 0.9 + core.dice(i * 3 + 3) * 1.7, board.hex(0xffffff).fade((1.0 - x * 2.0) * 0.9))
+        }
+        // A thin moon goes down at one end, the sun comes up at the other.
+        let moon = core.rect(r.l + w * 0.335, r.t + h * 0.14, h * 0.17, h * 0.17)
+        b.pool(moon.inset(- h * 0.05, - h * 0.05), h * 0.06, board.hex(0xc8d0ff).fade(0.35), .Screen)
+        b.path("M14 2 A10 10 0 1 0 22 14 A8.2 8.2 0 0 1 14 2 Z", 24.0, 24.0, moon, 0.0, board.hex(0xf6f1e0))
+        let (sx, sy) = (r.l + w * 0.845, r.t + h * 0.5)
+        b.pool(core.rect(sx - h * 0.62, sy - h * 0.62, h * 1.24, h * 1.24), h * 0.19, board.hex(0xffe9b0).fade(0.75), .Screen)
+        b.disc(sx, sy, h * 0.135, board.hex(0xfff6da))
+
+        // The Alps, far ones paler; the side that faces the morning is lit.
+        range(mut b, r, [0.16, 0.30, 0.38, 0.47, 0.545, 0.63, 0.72, 0.82], [0.80, 0.52, 0.61, 0.37, 0.50, 0.42, 0.63, 0.80], board.hex(0x5a4a8c), board.hex(0xe89a86))
+        range(mut b, r, [0.22, 0.35, 0.43, 0.52, 0.60, 0.68, 0.76], [0.84, 0.64, 0.70, 0.54, 0.68, 0.61, 0.84], board.hex(0x37306d), board.hex(0xb9657a))
+
+        // One city still has its lamps on.
+        let ground = r.t + h * 0.8
+        let dark = board.hex(0x080b26)
+        b.fill(core.Rect { l: r.l, t: ground, r: r.l + w * 0.56, b: r.b }, 0.0, dark)
+        b.pool(core.rect(r.l + w * 0.34, ground - h * 0.03, w * 0.34, h * 0.3), h * 0.03, dark, .Normal)
+        let (gx, gy, gr) = (r.l + h * 0.40, ground - h * 0.20, h * 0.215)
+        b.within(core.Rect { r: r.l + w * 0.58, ..r }, 0.0) { mut b => city(mut b, r, gx + gr * 1.05, ground, dark) }
+        b.edge(core.rect(gx - gr, gy - gr, gr * 2.0, gr * 2.0), gr, h * 0.012, dark)
+        b.edge(core.rect(gx - gr * 0.86, gy - gr * 0.86, gr * 1.72, gr * 1.72), gr * 0.86, h * 0.007, dark)
+        for i in 0..8u32 {
+            let a = i.to_f32() * std.f32.PI / 8.0
+            let (dx, dy) = (std.f32.cos(a) * gr, std.f32.sin(a) * gr)
+            b.line(gx - dx, gy - dy, gx + dx, gy + dy, h * 0.005, dark)
+            for (x, y) in [(gx + dx, gy + dy), (gx - dx, gy - dy)] {
+                b.fill(core.rect(x - h * 0.020, y - h * 0.012, h * 0.040, h * 0.032), h * 0.006, dark)
+                b.disc(x, y + h * 0.004, h * 0.007, board.hex(0xffcf7a))
+            }
+        }
+        b.path("M0 10 L4 0 L6 0 L10 10 Z", 10.0, 10.0, core.rect(gx - gr, gy - h * 0.02, gr * 2.0, gr * 1.45), 0.0, dark)
+
+        // The other wakes up over its lagoon.
+        let sea = core.Rect { l: r.l + w * 0.56, t: ground, r: r.r, b: r.b }
+        b.wash(sea, 0.0, board.hex(0x6b3a63), board.hex(0xf2a467), 0.0, 0.0, 0.85, 0.0)
+        for i in 0..16u32 {
+            let y = sea.t + sea.h() * (0.1 + 0.86 * i.to_f32() / 16.0)
+            let span = h * (0.10 + 0.24 * core.dice(i + 90)) * (0.6 + i.to_f32() / 16.0)
+            b.line(sx - span + h * 0.1 * (core.dice(i + 7) - 0.5), y, sx + span, y, h * 0.008, board.hex(0xfff0c4).fade(0.75))
+        }
+        let shade = board.hex(0x6a2f4c)
+        let q = r.l + w * 0.655
+        b.fill(core.rect(q, ground - h * 0.055, h * 0.62, h * 0.06), 0.0, shade)
+        // A bell tower, and domes.
+        b.path("M0 40 V9 H1 V6.6 L5 0 L9 6.6 V9 H10 V40 Z", 10.0, 40.0, core.rect(q + h * 0.02, ground - h * 0.36, h * 0.09, h * 0.36), 0.0, shade)
+        for (dx, size) in [(0.17f32, 0.10f32), (0.27, 0.145), (0.41, 0.10)] {
+            b.path("M0 12 V7 C0 3 3 1.6 4.7 1 V0 H5.3 V1 C7 1.6 10 3 10 7 V12 Z", 10.0, 12.0, core.rect(q + h * dx, ground - h * size * 1.2 - h * 0.03, h * size, h * size * 1.2), 0.0, shade)
+        }
+        for i in 0..7u32 { b.line(r.r - h * (0.06 + 0.055 * i.to_f32()), ground + h * 0.075, r.r - h * (0.06 + 0.055 * i.to_f32()), ground - h * (0.02 + 0.02 * (i % 3).to_f32()), h * 0.009, shade) }
+        // The gondola waits.
+        b.path("M0 1 C1 4 4 5.4 10 5.6 C17 5.8 22 5 24.4 0 L25 0.3 C24 6.4 19 8 11 8 C4 8 1 6 0 1 Z", 25.0, 8.0, core.rect(r.r - h * 0.47, ground + h * 0.045, h * 0.34, h * 0.11), 0.0, board.hex(0x3b1530))
+
+        // Light on the glass.
+        b.path("M3 0 H6 L3 10 H0 Z M7.4 0 H8.4 L5.4 10 H4.4 Z", 9.0, 10.0, core.rect(r.l + w * 0.5 - h * 0.45, r.t, h * 0.9, h), 0.0, board.hex(0xffffff).fade(0.055))
+    }
+    b.claim(r, board.As { role: .Product, text: "The window" })
+}
+/// Gables, a spire among them, and a few lamps still on.
+priv fn city(mut b: board.Board, r: core.Rect, from: f32, ground: f32, dark: board.Color) {
+    let h = r.h()
+    let houses: [f32; 11] = [0.10, 0.15, 0.08, 0.13, 0.36, 0.12, 0.09, 0.16, 0.11, 0.07, 0.05]
+    let x = from
+    for i in 0..houses.len() {
+        let hw = h * (0.085 + 0.035 * core.dice(i.to_u32() + 40))
+        let up = h * houses[i]
+        if i == 4 { b.path("M0 10 V6 L3.4 5.4 L5 0 L6.6 5.4 L10 6 V10 Z", 10.0, 10.0, core.rect(x + hw * 0.5 - up * 0.5, ground - up, up, up + 2.0), 0.0, dark) } else {
+            b.fill(core.rect(x, ground - up, hw + 1.0, up + 4.0), 0.0, dark)
+            b.path("M0 10 L5 0 L10 10 Z", 10.0, 10.0, core.rect(x - hw * 0.05, ground - up - hw * 0.98, hw * 1.1, hw), 0.0, dark)
+        }
+        for j in 0..3u32 { if core.dice(i.to_u32() * 5 + j) > 0.45 && i != 4 { b.fill(core.rect(x + hw * (0.2 + 0.36 * (j % 2).to_f32()), ground - up + h * 0.016 + h * 0.034 * j.to_f32(), hw * 0.17, h * 0.017), 0.0, board.hex(0xffc46b)) } }
+        x += hw
+    }
+}
+/// Mountains whose right sides are lit.
+priv fn range(mut b: board.Board, r: core.Rect, xs: [f32], ys: [f32], dark: board.Color, lit: board.Color) {
+    let points: Vec<(f32, f32)> = []
+    for i in 0..xs.len() { points.push((r.l + r.w() * xs[i], r.t + r.h() * ys[i])) }
+    let floor = r.t + r.h() * 0.86
+    b.under(points, false, floor, dark, dark)
+    for i in 1..(points.len() - 1) {
+        // Only peaks have a lit side.
+        if ys[i] > ys[i - 1] || ys[i] > ys[i + 1] { continue }
+        let (x, y) = points[i]
+        let (nx, ny) = points[i + 1]
+        b.under([(x, y), (nx, ny)], false, floor, board.blend(lit, dark, 0.06), dark)
+        b.under([(x, y), (x + (nx - x) * 0.12, y + (floor - y) * 0.45), (x + (nx - x) * 0.02, floor)], false, floor, dark, dark)
+    }
+}
+/// A made bed under the window, where a tall canvas belongs to the platform and to nobody's words.
+priv fn bed(mut b: board.Board) {
+    let f = b.frame
+    let sheet = core.Rect { l: -80.0, t: 1590.0, r: f.r + 80.0, b: f.b + 200.0 }
+    b.shadow(sheet.moved(0.0, -26.0), 90.0, 46.0, board.hex(0x12030a).fade(0.6))
+    b.wash(sheet, 90.0, board.hex(0xfff3df), board.hex(0xd9b79f), 0.2, 0.0, 0.6, 0.6)
+    let pillow = core.rect(60.0, 1476.0, 520.0, 240.0)
+    b.shadow(pillow.moved(16.0, 34.0), 90.0, 30.0, board.hex(0x5a2430).fade(0.5))
+    b.path("M8 6 C30 1 70 1 92 6 C99 9 98 38 94 44 C70 49 30 49 6 44 C2 38 1 9 8 6 Z", 100.0, 50.0, pillow, 0.0, board.hex(0xfffaf0))
+    b.path("M12 34 C26 41 44 43 60 41", 100.0, 50.0, pillow, 5.0, board.hex(0xe2c8b2))
+    // The blanket is folded back on the morning's side.
+    b.path("M40 0 C60 6 80 4 110 -2 V60 H26 C30 40 30 20 40 0 Z", 100.0, 60.0, core.rect(0.0, 1690.0, 1080.0, 648.0), 0.0, board.hex(0x2c3c8f))
+    b.path("M40 0 C60 6 80 4 110 -2 V7 C80 13 60 15 36.6 10 Z", 100.0, 60.0, core.rect(0.0, 1690.0, 1080.0, 648.0), 0.0, board.hex(0xffc58a))
+}
