@@ -1,0 +1,191 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/brand/logo-light.svg">
+    <img src="docs/brand/logo-light.svg" alt="Bloody Ads" width="440">
+  </picture>
+</p>
+
+<h1 align="center">把你心里的广告，做出来。</h1>
+
+<p align="center"><b>你的广告，就是代码。</b><br>每一处都读得懂，每次改动都看得见，同一支广告随时能再做一遍。</p>
+
+<p align="center">
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#看看这些广告学学怎么做">广告示例</a> ·
+  <a href="#技术细节">技术细节</a> ·
+  <a href="#局限">局限</a> ·
+  <a href="LICENSE">MIT</a>
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> |
+  <a href="README.zh.md">简体中文</a>
+</p>
+
+你知道自己要的是哪个瞬间：那句话，那一下停顿，光落在产品上的样子。
+
+**告诉你的 AI 就好，像跟人说话一样。** AI 本来就擅长写代码，所以 Bloody Ads 把广告变成代码：每个字、每个节拍、每帧画面、每个声音，AI 都能摆放、检查、修改。它做出一版，自己看一遍，把不对的地方改好；你接着提意见，直到它成为你想要的那支广告。
+
+**为什么要用代码？** AI 生图工具给你的是一张成品图。你只想改一个小地方，它却要把像素重新猜一遍，连你本来满意的部分也可能跟着变。在这里，画面是由代码画出来的。AI 可以打开代码，弄清价格为什么放在那个位置，告诉你两个版本之间到底改了什么，也能把同一支广告原样再画一遍。换个价格只是一处小改动，没碰到的地方都会保持原样。
+
+[![一支正在播放的台灯广告：晚上 11 点，一盏灯仍亮得像正午；随后，另一盏灯随着窗外的日落慢慢暗下来](docs/proof/sundown-loop.webp)](docs/proof/sundown-16x9.mp4)
+
+<p align="center"><b><a href="docs/proof/sundown-16x9.mp4">观看完整广告（有声）</a></b> · 21 秒，全部由 Bloody Ads 制作</p>
+
+**静态广告、动态广告，还有分场景、带声音的完整视频广告，都能做。** 画幅适配 Stories 和 Reels（`9:16`）、信息流（`4:5` 和 `1:1`）以及宽屏（`16:9`）。免费，开源。
+
+## 你来说，它来做、来检查、来修改
+
+<table>
+<tr><th width="50%">你说的话</th><th width="50%">你得到的</th></tr>
+<tr>
+<td><b>先说你想表达什么</b><br><br><i>“我们卖杯子，第二只半价。别光用嘴说，要让人一眼看到。”</i><br><br>AI 想出创意：既然是半价，那就只露半只杯子。接着把它做出来：文案、价格、动效和声音。</td>
+<td><img src="docs/proof/second_half-draft.jpg" alt="一张黄色的方形广告，文案是“第二只半价”。画面里有一只完整的杯子，第二只被画面边缘切掉了一半"></td>
+</tr>
+<tr>
+<td><b>哪里别扭就说哪里</b><br><br><i>“方形那张，£32 压在杯子的影子里了，给它留点空间。”</i><br><br>它挪开价格，重新跑一遍检查，再拿给你看。上面是修改前，下面是修改后。</td>
+<td><img src="docs/proof/second_half-note.jpg" alt="修改前后的局部对比：价格原本碰到了影子，后来与影子拉开了距离"></td>
+</tr>
+<tr>
+<td><b>再要一个版本</b><br><br><i>“再来个夏季版。橙色的，卖 £28。”</i><br><br>还是那支广告，换上新颜色、新价格，每种画幅都有。一支广告定稿之后，这样的版本很容易自动批量制作。</td>
+<td><img src="docs/proof/second_half-summer.jpg" alt="同一支广告的橙色版，价格是 £28 和 £14"></td>
+</tr>
+</table>
+
+在你两次发话之间，AI 会反复走这三步：
+
+1. **制作。** 写好广告，并按你需要的每种画幅画出来。
+2. **检查。** 看画面，跑检查。App 的按钮会不会挡住文字？在手机上看得清吗？文字停留得够久吗？音量合适吗？
+3. **改进。** 发现问题就改好，再拿给你看。还有哪里不对，你接着说。
+
+检查能找出做坏了的地方。至于创意好不好，还是由你说了算。
+
+<sub>店铺和对话是为这个页面虚构的。广告、那处修改和夏季版都是真的，可以[在这里打开看](ads/second_half)。</sub>
+
+## 快速开始
+
+你需要一台搭载 Apple 芯片（M1 或更新）的 Mac、约 1 GB 可用空间，以及 [Homebrew](https://brew.sh)，用来安装视频工具 `ffmpeg`。
+
+### 交给 AI 来做
+
+请使用能在你的 Mac 上读写文件、运行命令的 AI 应用，比如 Claude Code、Codex 或 Cursor。浏览器里的聊天窗口做不了这一步。把下面这段话粘贴给它，最后一行换成你自己的内容：
+
+```text
+从 https://github.com/isacssw/bloody-ads.git 获取 Bloody Ads 并完成安装。
+阅读 AGENTS.md 和 skills/bloody-ads/SKILL.md，按里面说的方式工作。
+然后给我做一支广告：[你卖什么、卖给谁、想让他们看到什么]
+```
+
+### 或者自己动手
+
+在“终端”里运行：
+
+```sh
+brew install ffmpeg
+git clone https://github.com/isacssw/bloody-ads.git && cd bloody-ads
+./bloody-ads setup              # 下载 124 MB，存放在这个文件夹里
+./bloody-ads render less_time   # 你的第一支成品广告，几秒钟就好
+open out/less_time              # 三种画幅的图片和视频
+```
+
+安装加上这第一支广告，大约占用 450 MB：包括这个文件夹里的工具链，以及它在 `~/.cache/blood` 里的缓存。继续制作和检查更多广告，会增加到 1 GB 左右；广告改得越多，缓存也会越大。
+
+然后在你的 AI 应用里打开这个文件夹，让它做一支你自己的广告。
+
+## 看看这些广告，学学怎么做
+
+下面的品牌、产品、价格和事故全是虚构的，只有帕斯卡的那句引文是真的。
+
+| 广告 | 内容 | 查看 |
+|---|---|---|
+| [`night_train`](ads/night_train/ad.blood) | 卧铺列车的静态广告，四种画幅 | [总览图](docs/proof/night_train-contact.jpg) · [信息流效果](docs/proof/night_train-feed-ui.jpg) |
+| [`second_half`](ads/second_half/ad.blood) | 7.5 秒的杯子广告：第二只半价 | [总览图](docs/proof/second_half-contact.jpg) · [逐帧条](docs/proof/second_half-9x16-strip.jpg) · [视频](docs/proof/second_half-9x16.mp4) |
+| [`less_time`](ads/less_time/ad.blood) | 10.5 秒的纯文字动画，为一款写作工具而做 | [总览图](docs/proof/less_time-contact.jpg) · [逐帧条](docs/proof/less_time-9x16-strip.jpg) · [视频](docs/proof/less_time-9x16.mp4) |
+| [`small_hours`](ads/small_hours/ad.blood) | 23 秒的部署工具发布短片，五个场景 | [分镜图](docs/proof/small_hours-16x9-story.jpg) · [16:9](docs/proof/small_hours-16x9.mp4) · [9:16](docs/proof/small_hours-9x16.mp4) |
+| [`sundown`](ads/sundown/ad.blood) | 21 秒的台灯广告，四个场景 | [分镜图](docs/proof/sundown-9x16-story.jpg) · [16:9](docs/proof/sundown-16x9.mp4) · [9:16](docs/proof/sundown-9x16.mp4) |
+
+![night_train，四种画幅](docs/proof/night_train-contact.jpg)
+![small_hours，五个场景](docs/proof/small_hours-16x9-story.jpg)
+
+## 技术细节
+
+从这里开始就是技术内容了。AI 会替你读，你可以不看。
+
+广告用 [Blood](https://github.com/anomalyco/blood) 编写，由 CPU 绘制；同一份源码，每次得到的字节都完全相同。没有模板，也没有编辑器。
+
+```sh
+./bloody-ads list
+./bloody-ads contact night_train      # 所有画幅拼成一张图，存到 out/night_train/
+./bloody-ads story small_hours        # 逐个场景查看一支短片
+./bloody-ads render sundown           # 输出 PNG 和 H.264 MP4；这支较长，要等几分钟
+./bloody-ads init my_ad               # 新建空白静态广告，各个角色已就位
+./bloody-ads init my_film --film      # 新建空白短片，共三个场景
+```
+
+`setup` 会把固定版本的 Blood 放进 `.toolchain/`。你自己安装的 Blood 既不会被使用，也不会被改动。
+
+### 一支广告长什么样
+
+一支广告就是一个函数：输入画布和秒数，输出一幅画面。短片则再加上一卷场景（reel）和一份配乐（score）。
+
+```blood
+let r = core.Reel.new()
+r.cut("alarm", .Hook, core.beat(BPM, 6.0))
+r.join("graph", .Body, core.beat(BPM, 8.0), .Zoom, 0.6)
+r.join("call", .Cta, core.beat(BPM, 8.0), .Cover { x: -1.0, y: 0.0 }, 0.7)
+
+fn score(_: Ad, _c: core.Controls, mut m: sound.Mix) {
+    m.bed(groove.play(), 0.0, -4.0)
+    m.hit(sound.impact(), r.at("graph") + 1.9, -6.0, 0.0)
+    if m.file("voice") is .Some(v) { m.speak(v, 0.6, 0.0) }     // 人声响起时，音乐会让出来
+}
+```
+
+- **文字**：可变字体，换行均匀，字号自动适配，并按笔画的实际边缘对齐；单词或字母可以逐个出现、消失、变色。
+- **光与形**：路径、图表、渐变、柔和的光斑、颗粒、蒙版、带透视的倾斜。
+- **短片**：十种场景转场、有景深层次的镜头、关键帧、动态模糊、跟随人声的字幕。
+- **声音**：内置小型合成器，可生成背景音乐和音效；也能用你自己的音频文件；人声响起时自动压低音乐，母带响度为 -16 LUFS。没有配乐的广告会带一条静音音轨，免得播放器和平台因为缺少音轨而出问题。
+- **可调项**：用 `--set headline="..."` 就能改文案、价格和颜色，无需编译；一组设置可以存成一个 take。
+
+### 拿出证明
+
+```sh
+./bloody-ads check        # 先查类型，再按规则检查每种画幅、每支短片和每条音轨
+./bloody-ads test         # 测试所有包，包括 vendor 里的第三方包
+./bloody-ads lint
+./bloody-ads verify       # 全部绘制并编码两遍：字节必须一致，否则报错
+./bloody-ads probe        # 看 ffprobe 对这些 MP4 怎么说
+```
+
+`./bloody-ads rules` 会列出检查器的各项要求：安全区、对比度、在 390 px 宽的信息流里的字号、阅读时间、闪烁、开场与片尾、响度等等。它能证明没有东西做坏，但判断不了创意好不好，所以总览图还是要亲眼看一看。
+
+### 项目结构
+
+| 位置 | 内容 |
+|---|---|
+| `src/core` | 矩形、画布与安全区、可调项、时间、场景编排 |
+| `src/sound` | 音频片段、合成器、步进节奏型、混音 |
+| `src/board` | 画布：文字、图片、形状、编组、场景、镜头、标记 |
+| `src/check` | 各项规则，每条都配有一支违反它的广告 |
+| `src/host` | 命令、审阅用的总览图、编码、验证 |
+| `ads/` | 广告，每支都是一个小程序 |
+| `brands/faces` | 开源字体，许可证放在旁边 |
+| `vendor/` | CPU 渲染器，第三方代码 |
+
+在 `src/` 里，每一层只认识表中排在它上面的层。`pkg` 和 `examples/` 之所以存在，是因为 vendor 里的测试要从这些路径读取文件。
+
+## 局限
+
+- 仅在搭载 Apple 芯片的 macOS 上测试过。编译器版本固定在 `scripts/BLOOD_SHA` 中，安装包的校验和写在 `scripts/setup` 里。其中也有 Linux 的安装包，但还没试过。
+- “字节完全相同”指的是在同一台机器上、用同一个 ffmpeg。换一个 x264 构建版本，同样的画面编码出来可能不同。
+- 9:16 的安全区，取的是他人公布的 Reels、TikTok 和 Shorts 数据中最严格的边界。这些都不是我们实测的，平台也会变；来源见 [`src/core/format.blood`](src/core/format.blood)。
+- 它只画二维画面。想要路径追踪渲染的影片，请用 Bloodshot 制作，再把画面帧作为图片导入。
+- 不带文字转语音。请在别处录制或生成人声，再指定文件名。
+- Blood 还很年轻，这个项目也是。以后难免会有变动。
+
+## 致谢与许可证
+
+[MIT](LICENSE)。第三方代码见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+
+场景、声音，以及与 Agent 协作的方式，都深受 [Bloodshot](https://github.com/anomalyco/bloodshot) 启发，但这里没有使用它的任何代码。Bloody Ads 独立于 Bloodshot，也独立于文中提到的所有平台。

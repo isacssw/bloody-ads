@@ -18,6 +18,11 @@
   <a href="LICENSE">MIT</a>
 </p>
 
+<p align="center">
+  <a href="README.md">English</a> |
+  <a href="README.zh.md">简体中文</a>
+</p>
+
 You know the moment you're looking for. The words. The pause. The product in the light.
 
 **Tell your AI, the way you'd tell a person.** AI is already good at writing code, so Bloody Ads turns the ad into code: every
