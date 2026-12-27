@@ -71,6 +71,17 @@ The checks catch what's broken. Whether the idea is any good is still your call.
 <sub>The shop and the messages are invented for this page. The ad, the fix and the summer version are real, and you can
 [open them here](ads/second_half).</sub>
 
+## What it draws, and when to bring a photo
+
+**Bloody Ads is great at what code can draw.** Crisp type, product packs, comparisons and offers, social ads in every shape,
+video and motion. Your colours and typefaces stay exactly as you set them from one version to the next.
+
+**People need a real photo.** Hands, faces and scenes from everyday life look fake when they're drawn in code, so your AI is told
+not to try. Bring a real photo and Bloody Ads builds the ad around it: it places the picture, sets the words, adds the movement
+and checks the result.
+
+No photo? Your AI can look for one you're allowed to use, or suggest an idea that works without one.
+
 ## Quick start
 
 You need a Mac with Apple silicon (M1 or newer), about 1 GB of free space, and [Homebrew](https://brew.sh) to install the

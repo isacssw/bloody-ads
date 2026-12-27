@@ -22,6 +22,27 @@ Write these four down. If the third is weak, the ad is weak, and no layout will 
 Then choose the least that carries it: a still; `motion` when one thing changes (6 to 15 s); `film` when there
 is a before and an after (10 to 90 s, best at 15 to 30).
 
+## People, hands and photographs
+
+Hard rule: **never draw or procedurally model photoreal people, human hands, faces, skin, animals or real-world lifestyle
+photography in code.** Not with paths and gradients on the Blood canvas, not with a procedural 3D or Blender script whose
+frames you bring in. They come out uncanny and clay-like, and one fake hand costs the whole ad its trust. More detail does not
+rescue it, so do not try "just a hand" or "just a silhouette holding it".
+
+When the idea needs a person, a hand or a real place, settle it before any code, in this order:
+
+1. **Ask for a real photo first.** Ask the user to drop their product photo, lifestyle shot or brand image into their folder,
+   `brands/<brand>/`. Then compose the ad around it: `b.photo`, `b.cover` and `b.place`, words clear of faces and hands, every
+   shape looked at and verified.
+2. **Use a real photographic plate**, if the user wants you to source one: a CC0 or licensed stock photo, or a picture from an
+   outside photo or image tool they approve. Open the source page and check that the licence allows advertising; a licence for the
+   photo does not always cover the people in it, so say what is unclear. Keep the source and licence beside the file. It comes in
+   as an image, never as hand-coded shapes; Bloody Ads does the layout, type, callouts, motion, `check` and `verify`. Never pass
+   off a stock or generated person as a customer.
+3. **Change the idea to what code draws well**, if there is no real photo: editorial type, clean product packs and geometric
+   hardware, comparison tables, interface and data callouts, motion graphics. Say why, and propose one sharp idea of that kind.
+   Do not fake the human, and do not leave a drawn stand-in for later.
+
 ## The loop
 
 ```
