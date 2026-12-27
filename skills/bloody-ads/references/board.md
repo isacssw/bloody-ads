@@ -43,6 +43,7 @@ Both give a `Block`: `box` runs from cap height to last baseline and from ink to
 whole and answers for it; `bleed: true` says it is meant to run off. `b.cover(photo, rect, x, y)` fills a rect
 around a focus. `b.lay_photo(photo, rect)` draws without a mark. `b.claim(rect, board.As ..)` says that what you
 drew there, such as a logo from paths, is a mark; `clear` is the room it wants.
+`b.footage("name", second)` is the frame of a 3D plate at its own second, a photo like the others: see [3d.md](3d.md).
 
 ## Shapes and light
 

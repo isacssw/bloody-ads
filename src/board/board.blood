@@ -231,6 +231,13 @@ pub fn Board.photo(mut b: Board, name: str) -> Photo {
     b.fault("picture", "no picture is called \"$name\"")
     Photo { w: 1.0, h: 1.0, image: gfx.NO_IMAGE }
 }
+/// The frame that a plate with a length shows at its own second `t`, to `place`, `cover` or `lay_photo` like any
+/// picture. It holds its first frame before 0 and its last after the end; for a loop give it `t % seconds`.
+pub fn Board.footage(mut b: Board, name: str, t: f32) -> Photo {
+    if b.kit.frame(name, t) is .Some(p) { return p }
+    b.fault("picture", "no plate that runs is called \"$name\"; a still one is for `photo`")
+    Photo { w: 1.0, h: 1.0, image: gfx.NO_IMAGE }
+}
 /// What a picture is to the ad, and whether it may run off the canvas.
 pub struct As { pub role: Role, pub text: str, pub bleed: bool = false, pub clear: f32 = 0.0 }
 /// The whole picture in `r`, which should have its proportions.

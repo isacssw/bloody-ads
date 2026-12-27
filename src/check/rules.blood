@@ -43,6 +43,7 @@ pub fn rules() -> Vec<(str, str)> {
         ("control", "Controls start in bounds and are declared before they are read.")
         ("face", "Every face the ad sets is one it lists.")
         ("picture", "Every picture the ad draws is one it lists.")
+        ("plate", "What was rendered in 3D is what its script and the ad ask for now.")
         ("no-room", "Every text has room to stand in.")
         ("path", "Path data can be read.")
         ("file-size", "A still is at most 5 MB, the least that a platform takes.")
@@ -71,13 +72,14 @@ priv fn drift(m: board.Mark, next: board.Shot) -> (f32, bool) {
 }
 priv fn at_rest(m: board.Mark, next: board.Shot) -> bool { let (far, fading) = drift(m, next); !m.busy && far < 0.4 && !fading }
 
-/// Draws `ad` on one canvas, at its poster and four times a second, and judges it.
-pub fn review<A: board.Art>(art: A, ad: board.Ad, controls: core.Controls, f: core.Format, mut kit: board.Kit) -> Vec<Finding> {
+/// Draws `ad` on one canvas, at its poster and four times a second, and judges it. `feed` gives the kit the frames it
+/// wants, and says whether there were any.
+pub fn review<A: board.Art>(art: A, ad: board.Ad, controls: core.Controls, f: core.Format, mut kit: board.Kit, feed: (mut board.Kit) -> bool) -> Vec<Finding> {
     let o = Told { format: f.name.clone(), w: f.w.to_f32(), all: [] }
     for x in controls.faults { o.say("control", 0.0, x, "", "", "Give the control a first value within its own bounds.") }
     let runs_for = ad.runs()
     let step: f32 = if runs_for is .Some(m) { 1.0 / m.fps.to_f32() } else { 0.0 }
-    let still = look(art, controls, f, ad.poster(), step, mut kit)
+    let still = look(art, controls, f, ad.poster(), step, mut kit, feed)
     if ad.film is .Some(x) { told(mut o, x.reel, ad.motion is .Some(_)) }
     if runs_for is .Some(m) {
         if ad.film is .None && (m.seconds < 6.0 || m.seconds > 15.0) { o.say("length", 0.0, "motion", "${tenth(m.seconds)} s", "6 to 15 s", "Change `seconds`, and retime the acts.") }
@@ -92,7 +94,7 @@ pub fn review<A: board.Art>(art: A, ad: board.Ad, controls: core.Controls, f: co
         for i in 0..n {
             let t = i.to_f32() * 0.25
             if t + step >= m.seconds { break }
-            let s = look(art, controls, f, t, step, mut kit)
+            let s = look(art, controls, f, t, step, mut kit, feed)
             frame(mut o, s)
             if ad.film is .Some(_) && t >= m.seconds - 1.5 { last(mut o, s) }
             if t <= 0.5 && s.now.marks.any({ x => x.alpha >= 0.9 }) { hooked = true }
@@ -107,10 +109,17 @@ pub fn review<A: board.Art>(art: A, ad: board.Ad, controls: core.Controls, f: co
     }
     o.all
 }
-priv fn look<A: board.Art>(art: A, controls: core.Controls, f: core.Format, t: f32, step: f32, mut kit: board.Kit) -> Seen {
+priv fn look<A: board.Art>(art: A, controls: core.Controls, f: core.Format, t: f32, step: f32, mut kit: board.Kit, feed: (mut board.Kit) -> bool) -> Seen {
     let now = board.shoot(art, f, t, controls, true, mut kit)
     let next = board.shoot(art, f, t + step, controls, false, mut kit)
+    if feed(mut kit) { return look(art, controls, f, t, step, mut kit, feed) }
     Seen { t, now: move now, next: move next }
+}
+
+/// A plate by name, and what no longer agrees with it, or nothing.
+pub struct Plate { pub name: str, pub stale: str }
+pub fn plates(all: [Plate]) -> Vec<Finding> {
+    [Finding { rule: "plate", format: "all", t: 0.0, on: p.name.clone(), measured: p.stale.clone(), limit: "what is asked for now", fix: "Render it again: ./bloody-ads 3d <ad> --only ${p.name}." } for p in all if p.stale != ""]
 }
 
 /// What must hold for the scenes of a film.

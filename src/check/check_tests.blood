@@ -45,7 +45,7 @@ priv fn tripped(a: Sketch) -> Vec<str> needs { std.sys.Fs } fails { board.Error,
     Sketch.controls(a, mut c)
     let out: Vec<str> = []
     let .Some(f) = core.format_named("1x1") else { return out }
-    for x in review(a, a.ad, c, f, mut k) { if !out.contains(x.rule) { out.push(x.rule.clone()) } }
+    for x in review(a, a.ad, c, f, mut k, { mut _k => false }) { if !out.contains(x.rule) { out.push(x.rule.clone()) } }
     out
 }
 
@@ -181,3 +181,7 @@ test "voice, for one that belongs to a scene" {
     assert told_of(7.0, "b", "") == ["voice"] && told_of(2.0, "b", "") == ["voice"] && told_of(3.5, "nobody", "") == ["voice"]
 }
 test "script" { assert told_of(3.5, "b", "it has changed") == ["script"] }
+test "plate" {
+    let got = plates([Plate { name: "cup", stale: "" }, Plate { name: "room", stale: "its script has changed" }])
+    assert got.len() == 1 && got[0].rule == "plate" && got[0].on == "room" && got[0].fix.contains("--only room")
+}

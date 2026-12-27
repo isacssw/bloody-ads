@@ -13,7 +13,7 @@ help() {
     cat <<'H'
 bloody-ads <command> [ad] [options]
 
-  setup                 the pinned Blood compiler, into .toolchain/ and nowhere else
+  setup                 the pinned Blood compiler, into .toolchain/ and nowhere else (--with-3d: Baku as well)
   list                  the ads there are
   init <ad> [--film]    a new ad with nothing on it but its roles (--film: in scenes, with sound)
   rules                 what the checker asks for
@@ -28,6 +28,10 @@ Looking, one ad at a time:
 Speaking, if an ad wants it:
   voice <ad>            ads/<ad>/voice.txt as a WAV with its times; or --say "...", --wav file, --with program
   voice --setup         Kokoro, the local English voice, into .toolchain/kokoro (about 200 MB of downloads)
+
+Rendering in 3D, if an ad wants it:
+  3d <ad>               its plates, ads/<ad>/3d/<name>.js, as stills or frames; only what changed (--at 1.5 to look first)
+  3d --setup            Baku, a headless Blender, by its own installer (203 MB, 810 MB on disk); --status asks if it is well
 
 Proving and shipping, one ad or, with none named, all of them:
   check [ad]            types, then every canvas, the film and its sound against the rules (--json for one)
@@ -58,13 +62,22 @@ AD=""; if [[ $# -gt 0 && "$1" != --* ]]; then AD="$1"; shift; fi
 case "$CMD" in
     -h | --help) help; exit 0 ;;
     help) [[ -n "$AD" ]] || { help; exit 0; } ;;
-    setup) exec scripts/setup ;;
+    setup)
+        case "$AD$*" in
+            "") exec scripts/setup ;;
+            --with-3d) scripts/setup; exec scripts/3d/setup ;;
+            *) die "setup takes --with-3d and nothing else, got \"$AD$*\"" ;;
+        esac ;;
     test) exec scripts/test ;;
     lint) need_blood; exec scripts/lint ;;
     voice)
         # Only this brings Python or a model here; `setup` does not.
         if [[ -z "$AD" && "$*" == --setup ]]; then exec scripts/voice/setup; fi
         [[ -n "$AD" ]] || die "voice wants an ad, or --setup; there are: $(ads | tr '\n' ' ')" ;;
+    3d)
+        # Only this and `setup --with-3d` bring Baku here, and only this runs it.
+        if [[ -z "$AD" ]]; then case "$*" in --setup) exec scripts/3d/setup ;; --status) exec scripts/3d/status ;; esac; fi
+        [[ -n "$AD" ]] || die "3d wants an ad, --setup or --status; there are: $(ads | tr '\n' ' ')" ;;
     list)
         for ad in $(ads); do printf '%s\n    %s\n' "$ad" "$(sed -n 's/^ *idea: "\(.*\)"$/\1/p' "ads/$ad/ad.blood")"; done
         exit 0 ;;

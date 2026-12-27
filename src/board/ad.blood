@@ -12,6 +12,28 @@ pub struct PictureFile { pub name: str, pub file: str }
 /// without it, which is how it is made before its voice is recorded.
 pub struct SoundFile { pub name: str, pub file: str, pub optional: bool = false }
 
+/// Who draws a 3D scene: Cycles follows light as it falls, for what has to look photographed; Eevee takes a fraction
+/// of the time, for drafts and for looks that are stylised anyway.
+@derive(Copy, Eq, Show)
+pub enum Engine { Cycles, Eevee }
+/// A 3D scene that `bloody-ads 3d` renders with Baku, and the name the ad calls it by. Its script is
+/// `ads/<ad>/3d/<name>.js`. A still is then a picture like any other, for `b.photo`; one that runs is for `b.footage`.
+pub struct Plate {
+    pub name: str
+    pub w: u32
+    pub h: u32
+    /// How long it runs. Left out for a still.
+    pub seconds: f32 = 0.0
+    pub fps: u32 = 30
+    pub engine: Engine = .Cycles
+    pub samples: u32 = 64
+    /// Another script than its own, for scenes that share one.
+    pub script: str = ""
+    /// Files the script opens, such as models, textures and modules, in `ads/<ad>/3d/` or `brands/`.
+    pub uses: Vec<str> = []
+}
+pub fn Plate.frames(p: Plate) -> u32 { std.num.max(1u32, std.f32.round(p.seconds * p.fps.to_f32()).to_u32()) }
+
 /// How long it runs, and the second whose frame is also the still.
 @derive(Copy, Eq, Show)
 pub struct Motion {
@@ -32,6 +54,7 @@ pub struct Ad {
     pub faces: Vec<FaceFile>
     pub pictures: Vec<PictureFile> = []
     pub sounds: Vec<SoundFile> = []
+    pub plates: Vec<Plate> = []
     /// For one idea that moves for 6 to 15 seconds. Left out for an ad that is only a still.
     pub motion: Option<Motion> = .None
     /// For a spot told in scenes. An ad has this or `motion`, not both.

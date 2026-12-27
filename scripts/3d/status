@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Says whether Baku is here and answers: starts a session of its own, asks it, and ends it again.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+source scripts/3d/ba
+[[ -n "$BA" ]] || { echo "3d: Baku is not here, and only 3D needs it; ./bloody-ads setup --with-3d brings it" >&2; exit 2; }
+SESSION="bloody-ads-status-$$"
+trap '"$BA" --session "$SESSION" session.shutdown > /dev/null 2>&1 || true' EXIT
+PONG=$("$BA" --session "$SESSION" session.ping) && [[ "$PONG" == *'"pong":true'* ]] || { echo "3d: $BA is here but does not answer; its message is above" >&2; exit 2; }
+echo "ok: $("$BA" --version) at $BA, Blender $(sed -n 's/.*"blender_version":"\([^"]*\)".*/\1/p' <<< "$PONG")"

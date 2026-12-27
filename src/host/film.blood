@@ -5,26 +5,31 @@ namespace host
 priv const WORKERS: u64 = 10
 
 struct Worker { kit: board.Kit, shot: Option<board.Shot> }
-fn workers(s: Stuff) -> Vec<Worker> fails { Stop } {
+fn workers(ad: str, s: Stuff) -> Vec<Worker> fails { Stop } {
     let out: Vec<Worker> = []
     for _ in 0..WORKERS {
-        let kit = try { kit_of(s)? } catch { board.Error { detail } => fail Stop { detail } }
+        let kit = try { kit_of(ad, s)? } catch { board.Error { detail } => fail Stop { detail } }
         out.push(Worker { kit: move kit, shot: .None })
     }
     out
+}
+/// Draws one frame, again if the kit had to be given footage for it first.
+fn drawn<A: board.Art>(art: A, f: core.Format, t: f32, open: f32, c: core.Controls, mut kit: board.Kit) -> board.Shot needs { std.sys.Fs, std.sys.Stdio } {
+    let s = board.expose(art, f, t, open, c, mut kit)
+    if supply(mut kit) { drawn(art, f, t, open, c, mut kit) } else { s }
 }
 fn frames_in(m: board.Motion) -> u64 { std.f32.round(m.seconds * m.fps.to_f32()).to_u64() }
 /// How long the shutter is open, in seconds.
 fn open_for(m: Option<board.Motion>) -> f32 { if m is .Some(x) { x.shutter / x.fps.to_f32() } else { 0.0 } }
 
 /// Draws every frame and gives each to `take`, in order, until it says no.
-fn each_frame<A: board.Art + std.Shareable>(art: A, controls: core.Controls, f: core.Format, m: board.Motion, mut team: Vec<Worker>, take: (board.Shot) -> bool) needs { std.tasks.Tasks } {
+fn each_frame<A: board.Art + std.Shareable>(art: A, controls: core.Controls, f: core.Format, m: board.Motion, mut team: Vec<Worker>, take: (board.Shot) -> bool) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } {
     let n = frames_in(m)
     let from: u64 = 0
     while from < n {
         std.tasks.par_for_chunks_mut(mut team[..], 1) { i, mut chunk =>
             let at = from + i
-            if at < n { chunk[0].shot = .Some(board.expose(art, f, at.to_f32() / m.fps.to_f32(), open_for(.Some(m)), controls, mut chunk[0].kit)) }
+            if at < n { chunk[0].shot = .Some(drawn(art, f, at.to_f32() / m.fps.to_f32(), open_for(.Some(m)), controls, mut chunk[0].kit)) }
         }
         for i in 0..team.len() { if from + i < n { if team[i].shot is .Some(s) { if !take(s) { return } } } }
         from += team.len()
@@ -57,7 +62,7 @@ priv fn light_of(s: board.Shot) -> f32 {
 }
 /// H.264 with AAC that every platform and player takes, its colour tagged as what it is. A film without
 /// sound carries a silent track, since some placements refuse a file with none.
-fn encode<A: board.Art + std.Shareable>(art: A, controls: core.Controls, f: core.Format, m: board.Motion, wav: [u8], mut team: Vec<Worker>, to: str) -> Coded needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process } fails { Stop } {
+fn encode<A: board.Art + std.Shareable>(art: A, controls: core.Controls, f: core.Format, m: board.Motion, wav: [u8], mut team: Vec<Worker>, to: str) -> Coded needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Stop } {
     let c = std.sys.command("ffmpeg")
     let track = "$to.wav"
     write(track, wav)?

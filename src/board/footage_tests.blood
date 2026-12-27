@@ -1,0 +1,44 @@
+namespace board
+
+/// Shows a clip at the second it was made for.
+struct Reeled { at: f32 }
+impl Art for Reeled {
+    fn controls(_: Reeled, mut _c: core.Controls) {}
+    fn draw(a: Reeled, mut b: Board) {
+        let p = b.footage("turn", b.t + a.at)
+        b.lay_photo(p, b.frame)
+    }
+}
+priv fn canvas() -> core.Format { core.Format { name: "t", w: 100, h: 100, shape: .Square, safe: core.Margins { top: 5.0, right: 5.0, bottom: 5.0, left: 5.0 } } }
+priv fn plain(w: u32, red: u8) -> Vec<u8> {
+    let px: Vec<u8> = []
+    for _ in 0..(w * w) { for v in [red, 0u8, 0u8, 255u8] { px.push(v) } }
+    pix.png_of(pix.Pixels { w, h: w, rgba: move px, opaque: true }) ?? []
+}
+
+test "footage is asked for frame by frame, and only what is on is held" {
+    let k = Kit.new()
+    k.add_footage("turn", "there", 40, 40, 10, 3)
+    let c = core.Controls.new()
+    // Second 0.1 is the second frame, and is still on at 0.19; before the beginning is the first, after the end the last.
+    let cases: Vec<(f32, str, u8)> = [(0.0, "there/frame_0001.png", 10), (0.1, "there/frame_0002.png", 120), (0.19, "", 120), (9.0, "there/frame_0003.png", 240), (- 5.0, "there/frame_0001.png", 10)]
+    for (t, file, red) in cases {
+        let _ = shoot(Reeled { at: t }, canvas(), 0.0, c, false, mut k)
+        let want = k.wanted()
+        assert want.len() == (if file == "" { 0u64 } else { 1u64 })
+        for w in want {
+            assert w.file == file
+            assert (try k.give(w, plain(8, red))) is .Err(_)
+            assert (try k.give(w, plain(40, red))) is .Ok(_)
+        }
+        let s = shoot(Reeled { at: t }, canvas(), 0.0, c, false, mut k)
+        assert s.rgba[20_200] == red && s.faults.is_empty()
+        assert k.wanted().is_empty()
+    }
+}
+test "footage nobody listed is a fault" {
+    let k = Kit.new()
+    let s = shoot(Reeled { at: 0.0 }, canvas(), 0.0, core.Controls.new(), false, mut k)
+    assert s.faults.len() == 1 && s.faults[0].rule == "picture" && k.wanted().is_empty()
+}
+test "frames are numbered as Baku numbers them" { assert frame_file(1) == "frame_0001.png" && frame_file(12345) == "frame_12345.png" }

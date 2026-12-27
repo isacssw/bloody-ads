@@ -25,7 +25,7 @@ fn hash_of(bytes: [u8]) -> str {
 }
 
 /// The files an ad needs, read once and given to every worker.
-struct Stuff { faces: Vec<(str, Vec<u8>)>, pictures: Vec<(str, Vec<u8>)>, said: Vec<(str, Option<Said>)> }
+struct Stuff { faces: Vec<(str, Vec<u8>)>, pictures: Vec<(str, Vec<u8>)>, said: Vec<(str, Option<Said>)>, plates: Vec<(str, Made)> }
 /// An ad's own `assets/` comes before the shared `brands/`.
 fn look(ad: str, file: str) -> Option<str> needs { std.sys.Fs } {
     for path in ["ads/$ad/assets/$file", "brands/$file"] { if there(path) { return .Some(path.clone()) } }
@@ -35,13 +35,15 @@ priv fn find(ad: str, file: str) -> str needs { std.sys.Fs } fails { Stop } {
     look(ad, file) ?? fail Stop { detail: "$file is neither in ads/$ad/assets nor in brands" }
 }
 fn gather(ad: board.Ad) -> Stuff needs { std.sys.Fs } fails { Stop } {
-    let s = Stuff { faces: [], pictures: [], said: [] }
+    let s = Stuff { faces: [], pictures: [], said: [], plates: [] }
     for f in ad.faces { s.faces.push((f.name.clone(), read(find(ad.name, f.file)?)?)) }
     for p in ad.pictures { s.pictures.push((p.name.clone(), read(find(ad.name, p.file)?)?)) }
     for x in ad.sounds { s.said.push((x.name.clone(), if look(ad.name, x.file) is .Some(path) { said_beside(path)? } else { .None })) }
+    for p in ad.plates { s.plates.push((p.name.clone(), made_of(ad.name, p.name)?)) }
+    for (name, m) in s.plates { if m.still { s.pictures.push((name.clone(), read("${home_of(ad.name, name)}/${board.frame_file(1)}")?)) } }
     s
 }
-fn kit_of(s: Stuff) -> board.Kit fails { board.Error } {
+fn kit_of(ad: str, s: Stuff) -> board.Kit fails { board.Error } {
     let k = board.Kit.new()
     for (name, bytes) in s.faces { k.add_face(name, bytes.clone())? }
     for (name, bytes) in s.pictures { k.add_photo(name, bytes)? }
@@ -49,6 +51,7 @@ fn kit_of(s: Stuff) -> board.Kit fails { board.Error } {
         let lines: Vec<core.Caption> = if said is .Some(x) { x.captions() } else { [] }
         k.add_said(name, lines)
     }
+    for (name, m) in s.plates { if !m.still { k.add_footage(name, home_of(ad, name), m.w, m.h, m.fps, m.frames) } }
     k
 }
 /// The sounds an ad lists. A WAV at 48 kHz is read as it is; anything else goes through ffmpeg once.

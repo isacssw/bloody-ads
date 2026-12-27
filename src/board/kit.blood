@@ -13,6 +13,10 @@ priv struct Line { wide: f32, pieces: Vec<Piece>, missing: bool }
 @derive(Copy, Eq, Show)
 pub struct Photo { pub w: f32, pub h: f32, priv image: gfx.Image }
 priv struct Named { name: str, photo: Photo }
+/// Pictures in a row, too many to keep: only those of the last drawing are held.
+priv struct Clip { name: str, folder: str, w: u32, h: u32, fps: u32, frames: u32, held: Vec<(u32, Photo)> }
+/// A frame that a drawing asked for and the kit does not hold.
+pub struct Want { pub file: str, priv clip: u64, priv frame: u32 }
 /// What is said in a sound, in that sound's own seconds.
 priv struct Said { name: str, lines: Vec<core.Caption> }
 
@@ -23,6 +27,8 @@ pub struct Kit {
     priv lines: Map<str, Line>
     priv photos: Vec<Named>
     priv said: Vec<Said> = []
+    priv clips: Vec<Clip> = []
+    priv asked: Vec<(u64, u32)> = []
     priv st: ras.Store
     priv cache: ras.Cache
     priv speck: gfx.Image
@@ -66,6 +72,48 @@ pub fn Kit.add_photo(mut k: Kit, name: str, bytes: [u8]) fails { Error } {
     let .Some(p) = pix.decode(bytes, pix.How {}) else { fail Error { detail: "picture \"$name\" is not a file this can read" } }
     let photo = k.keep_pixels(p.w, p.h, p.rgba)
     k.photos.push(Named { name: name.clone(), photo })
+}
+/// `frames` pictures of one size, `<folder>/frame_0001.png` and on. A kit reads no files: it says what it wants.
+pub fn Kit.add_footage(mut k: Kit, name: str, folder: str, w: u32, h: u32, fps: u32, frames: u32) {
+    k.clips.push(Clip { name: name.clone(), folder: folder.clone(), w, h, fps, frames, held: [] })
+}
+/// The frames that were asked for since the last call and are not here. While there are any, what was drawn has
+/// holes: `give` them and draw it again. Frames that nobody asked for are let go.
+pub fn Kit.wanted(mut k: Kit) -> Vec<Want> {
+    let out: Vec<Want> = []
+    for i in 0..k.clips.len() {
+        let kept: Vec<(u32, Photo)> = []
+        for (n, p) in k.clips[i].held { if k.asked.any({ a => a.0 == i && a.1 == n }) { kept.push((n, p)) } else { k.st.free_image(p.image) } }
+        k.clips[i].held = move kept
+    }
+    for (i, n) in k.asked {
+        if k.clips[i].held.any({ x => x.0 == n }) || out.any({ x => x.clip == i && x.frame == n }) { continue }
+        out.push(Want { file: "${k.clips[i].folder}/${frame_file(n)}", clip: i, frame: n })
+    }
+    k.asked = []
+    out
+}
+pub fn Kit.give(mut k: Kit, w: Want, bytes: [u8]) fails { Error } {
+    let .Some(p) = pix.decode(bytes, pix.How {}) else { fail Error { detail: "${w.file} is not a picture this can read" } }
+    if p.w != k.clips[w.clip].w || p.h != k.clips[w.clip].h { fail Error { detail: "${w.file} is ${p.w}x${p.h}, not ${k.clips[w.clip].w}x${k.clips[w.clip].h} like the rest" } }
+    let photo = k.keep_pixels(p.w, p.h, p.rgba)
+    k.clips[w.clip].held.push((w.frame, photo))
+}
+/// What Baku calls its frame `n`, the first being 1.
+pub fn frame_file(n: u32) -> str {
+    let s = "$n"
+    while s.len() < 4 { s = "0$s" }
+    "frame_$s.png"
+}
+/// The frame of a clip at its own second `t`; it stands still before its beginning and after its end.
+fn Kit.frame(mut k: Kit, name: str, t: f32) -> Option<Photo> {
+    let .Some(i) = k.clips.find_index({ c => c.name == name }) else { return .None }
+    let (fps, frames) = (k.clips[i].fps, k.clips[i].frames)
+    // A hair more, because second 0.1 of 30 frames is frame 3 and not 2.9999.
+    let n = std.num.clamp(std.f32.floor(t * fps.to_f32() + 0.01), 0.0f32, (frames - 1).to_f32()).to_u32() + 1
+    k.asked.push((i, n))
+    for (at, p) in k.clips[i].held { if at == n { return .Some(p) } }
+    .Some(Photo { w: k.clips[i].w.to_f32(), h: k.clips[i].h.to_f32(), image: gfx.NO_IMAGE })
 }
 /// The lines spoken in the sound called `name`; none if nobody wrote them down.
 pub fn Kit.add_said(mut k: Kit, name: str, lines: [core.Caption]) { k.said.push(Said { name: name.clone(), lines: lines.to_vec() }) }

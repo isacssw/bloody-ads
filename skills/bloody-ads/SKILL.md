@@ -22,14 +22,25 @@ Write these four down. If the third is weak, the ad is weak, and no layout will 
 Then choose the least that carries it: a still; `motion` when one thing changes (6 to 15 s); `film` when there
 is a before and an after (10 to 90 s, best at 15 to 30).
 
-## People, hands and photographs
+## People, hands, photographs and 3D
 
-Hard rule: **never draw or procedurally model photoreal people, human hands, faces, skin, animals or real-world lifestyle
-photography in code.** Not with paths and gradients on the Blood canvas, not with a procedural 3D or Blender script whose
-frames you bring in. They come out uncanny and clay-like, and one fake hand costs the whole ad its trust. More detail does not
-rescue it, so do not try "just a hand" or "just a silhouette holding it".
+Hard rule: **never sculpt photoreal human hands, faces, skin, people or animals out of shapes in code.** Not with paths and gradients on
+the Blood canvas, not from primitives, vertex maths or sculpt strokes in a 3D script. They come out uncanny and clay-like, and one fake
+hand costs the whole ad its trust. More detail does not rescue it, so do not try "just a hand" or "just a silhouette holding it".
 
-When the idea needs a person, a hand or a real place, settle it before any code, in this order:
+The rule is about that and nothing else. Where things belong:
+
+| The idea needs | Use |
+|---|---|
+| A real person, hand, pet or lifestyle moment | A real photo, by the steps below |
+| A product, pack, device, furniture, a studio set, a lit room, a camera move, 3D motion | 3D with Baku: [references/3d.md](references/3d.md) |
+| A character or creature that acts | 3D with an imported asset: a real mesh with its rig and materials (glTF, `.blend`, MakeHuman, a CC0 library), its licence checked and kept beside it |
+| A mascot, toy or cartoon figure | 3D, modelled or imported, so plainly stylised that nobody takes it for a photograph |
+
+An imported human that is meant to pass for real gets looked at closely, hands and eyes above all; if it looks like clay, it goes.
+Never present a rendered or generated person as a customer, nor a render as a photo of something that happened.
+
+When the idea needs a real person, a hand or real life, settle it before any code, in this order:
 
 1. **Ask for a real photo first.** Ask the user to drop their product photo, lifestyle shot or brand image into their folder,
    `brands/<brand>/`. Then compose the ad around it: `b.photo`, `b.cover` and `b.place`, words clear of faces and hands, every
@@ -40,7 +51,7 @@ When the idea needs a person, a hand or a real place, settle it before any code,
    as an image, never as hand-coded shapes; Bloody Ads does the layout, type, callouts, motion, `check` and `verify`. Never pass
    off a stock or generated person as a customer.
 3. **Change the idea to what code draws well**, if there is no real photo: editorial type, clean product packs and geometric
-   hardware, comparison tables, interface and data callouts, motion graphics. Say why, and propose one sharp idea of that kind.
+   hardware, comparison tables, interface and data callouts, motion graphics, a 3D scene. Say why, and propose one sharp idea of that kind.
    Do not fake the human, and do not leave a drawn stand-in for later.
 
 ## The loop
@@ -54,6 +65,7 @@ When the idea needs a person, a hand or a real place, settle it before any code,
 ./bloody-ads shot <ad> --feed --ui     as a phone shows it, with a platform's buttons over it
 ./bloody-ads shot <ad> --format 4x5 --at 2.4 --crop 0,600,540,400      one place, close up
 ./bloody-ads sound <ad>                the soundtrack as a WAV, with its loudness
+./bloody-ads 3d <ad>                   renders its 3D scenes with Baku, if it has any (--at 1.5: one frame to look at)
 ./bloody-ads voice <ad>                speaks ads/<ad>/voice.txt, if the film wants a voice
 ./bloody-ads render <ad>               PNGs and MP4s in out/<ad>/
 ./bloody-ads verify <ad>               check, and the same bytes twice
@@ -69,7 +81,8 @@ command without compiling. `save <ad> <take> --set ...` keeps a variant in `ads/
 ## Writing one
 
 [references/board.md](references/board.md) lists all there is to draw with; [references/film.md](references/film.md) has scenes, camera,
-arriving words and sound. Read the second only for something that moves. The ads in `ads/` show them in use; take their
+arriving words and sound; [references/3d.md](references/3d.md) has 3D. Read the second only for something that moves and the third only
+for 3D. The ads in `ads/` show them in use; take their
 technique, never their layout.
 
 - Lay words out in `b.safe`. Pictures may use all of `b.frame`. At 9:16 the lower 672 px belong to the
@@ -93,6 +106,8 @@ technique, never their layout.
 - Words arrive once, stand still, and get read. The checker allows 0.3 s and 0.25 s a word; give more.
 - A voice is optional. Ask before `./bloody-ads voice --setup`: it downloads about 200 MB. It speaks English; for another language ask
   for a recording (`--wav`) or a program (`--with`). Say in the hand-over that the voice is synthetic.
+- 3D is optional too. Ask before `./bloody-ads setup --with-3d`: it downloads 203 MB and takes 810 MB of disk, outside this folder. Reach for it when light, depth or a
+  turn is the idea, not to decorate.
 - Hook in at most 5 s, then the case, then an end card that stands at least 1.5 s with brand and call to action.
 
 ## Done

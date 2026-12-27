@@ -76,8 +76,12 @@ The checks catch what's broken. Whether the idea is any good is still your call.
 **Bloody Ads is great at what code can draw.** Crisp type, product packs, comparisons and offers, social ads in every shape,
 video and motion. Your colours and typefaces stay exactly as you set them from one version to the next.
 
-**People need a real photo.** Hands, faces and scenes from everyday life look fake when they're drawn in code, so your AI is told
-not to try. Bring a real photo and Bloody Ads builds the ad around it: it places the picture, sets the words, adds the movement
+**It can work in 3D too, if you want it.** With an optional extra, your AI can build a product, a studio set or a lit room in 3D, make it
+turn or move the camera, and put your words over it. It can use 3D models you bring, animated characters included. See
+[Adding 3D](#adding-3d).
+
+**Real people need a real photo.** Hands, faces and scenes from everyday life look fake when they're put together in code, so your AI is
+told not to try. Bring a real photo and Bloody Ads builds the ad around it: it places the picture, sets the words, adds the movement
 and checks the result.
 
 No photo? Your AI can look for one you're allowed to use, or suggest an idea that works without one.
@@ -223,6 +227,25 @@ It writes `voice.wav` and `voice.json` (when every line and word is said) to `ad
 the scene or the film. Films read only those two files, so rendering and verifying speak nothing. A line is spoken once and kept in
 `build/voice/` until its words, voice, speed or the model change. `b.spoken("voice", 0.6)` gives the captions, lit word by word.
 
+### Adding 3D
+
+Optional, and nothing else here needs it: `setup`, `test`, `check`, `render` and `verify` work without it, 3D ads included.
+
+```sh
+./bloody-ads setup --with-3d           # once: Baku, a headless Blender (203 MB to download, 810 MB on disk)
+./bloody-ads 3d --status               # is it here, and does it answer?
+./bloody-ads 3d my_ad --at 1.5         # one frame of each 3D scene, to look at first
+./bloody-ads 3d my_ad                  # renders what changed since the last time
+```
+
+[Baku](https://github.com/anomalyco/baku) installs itself in `~/.local/share/baku`, outside this folder; one you already have is used as it is.
+A scene is a script, `ads/my_ad/3d/cup.js`, and the ad lists it as a plate: a still for `b.photo("cup")`, or, with a length in seconds,
+frames for `b.footage("cup", b.t)`. Type, sound and checks work on top as they do on everything else.
+
+The frames are kept in the ad's `assets/3d/` under a hash of the script, the models it uses, size, length, rate, engine and samples. The same
+question is never rendered twice, and `check` says when a scene has changed since. [The 3D guide](skills/bloody-ads/references/3d.md) has the rest,
+with a way to keep a laptop cool: light the room once as a still and render only what moves.
+
 ### Proving it
 
 ```sh
@@ -260,7 +283,8 @@ those paths.
 - Byte for byte means on one machine with one ffmpeg. Another build of x264 may encode the same frames differently.
 - The 9:16 safe zone is the strictest edge of what others report for Reels, TikTok and Shorts. None of it was
   measured by us, and platforms change; sources are in [`src/core/format.blood`](src/core/format.blood).
-- It draws in two dimensions. For path-traced film, use Bloodshot and bring its frames in as pictures.
+- By itself it draws in two dimensions; 3D comes from Baku. Byte for byte then starts from the rendered frames: rendering them again on a GPU may give
+  slightly other noise, so keep them with the ad. Our 3D is tried on Apple silicon only.
 - Text-to-speech is optional and local: `./bloody-ads voice` speaks English with Kokoro once you have run `voice --setup`.
   For another language bring a recording or a program of your own. Kokoro is tried on Apple silicon only.
 - Blood is young and so is this. Expect things to change.

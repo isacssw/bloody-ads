@@ -20,3 +20,6 @@ of a program built with them.
 `./bloody-ads voice --setup`, and only that, fetches [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0),
 [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) (MIT) and what it needs, among it phonemizer and eSpeak NG (GPL 3.0). They run as
 a program of their own; nothing of them is here or in a film.
+
+`./bloody-ads setup --with-3d`, and only that, fetches [Baku](https://github.com/anomalyco/baku), with Blender inside it (both GPL 3.0). It runs as a program of its
+own; nothing of it is here, and the licence is about the program, not about the pictures it renders.
