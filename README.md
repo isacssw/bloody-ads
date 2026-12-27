@@ -1,41 +1,84 @@
 # Bloody Ads
 
-**Ads as code.** One [Blood](https://github.com/anomalyco/blood) file draws a still, a short motion ad, or a whole film
-in scenes with its own soundtrack, for every canvas from 9:16 to 16:9. Everything is drawn on the CPU, a checker says
-what a phone or a platform would spoil, and the same source gives the same bytes every time.
+## Make the ad you mean.
 
-There are no templates and no editor. You, or your coding agent, write the ad; the engine gives you type, light,
-scenes, a camera, sound and a hard-to-please proofreader.
+You know the moment you're looking for. The words. The pause. The product in the light.
 
-![Sundown, a film in four scenes](docs/proof/sundown-16x9-story.jpg)
+**Tell your AI, the way you'd tell a person.** AI is already good at writing code, so Bloody Ads turns the ad into code: every
+word, beat, frame and sound is something your AI can place, check and change. It makes a version, looks at it, fixes what is
+off, and you keep directing until it's the ad you meant.
+
+[![A lamp ad playing: at 11 p.m. a lamp still glares like noon, then a second lamp dims with the sunset in the window](docs/proof/sundown-loop.webp)](docs/proof/sundown-16x9.mp4)
+
+<p align="center"><b><a href="docs/proof/sundown-16x9.mp4">Watch the whole ad, with sound</a></b> · 21 seconds, made entirely with Bloody Ads</p>
+
+**Still ads, motion ads and full video ads in scenes, with sound.** Shaped for Stories and Reels (`9:16`), the feed (`4:5` and
+`1:1`) and widescreen (`16:9`). Free and open source.
+
+## You talk. It makes, checks and changes.
+
+<table>
+<tr><th width="50%">What you say</th><th width="50%">What you get</th></tr>
+<tr>
+<td><b>Start with what you mean</b><br><br><i>“We sell cups. Buy one and the second is half price. Don't just say it. Make people see it.”</i><br><br>Your AI finds the idea, half price so half a cup, and builds it: words, prices, movement and sound.</td>
+<td><img src="docs/proof/second_half-draft.jpg" alt="A yellow square ad: The second one's half price. One whole cup, and a second cut in half by the edge of the picture"></td>
+</tr>
+<tr>
+<td><b>Say what bothers you</b><br><br><i>“In the square one, the £32 is sitting in the cup's shadow. Give it some room.”</i><br><br>It moves the prices, runs the checks again and shows you. Before is above, after is below.</td>
+<td><img src="docs/proof/second_half-note.jpg" alt="Close up, before and after: the price touches the shadow, then stands clear of it"></td>
+</tr>
+<tr>
+<td><b>Ask for another one</b><br><br><i>“Now a summer version. Orange, and £28.”</i><br><br>Same ad, new colour, new prices, in every shape. Once an ad is right, versions like this are easy to automate.</td>
+<td><img src="docs/proof/second_half-summer.jpg" alt="The same ad in orange, with the prices £28 and £14"></td>
+</tr>
+</table>
+
+Between your messages, your AI goes round the same loop:
+
+1. **Create.** It writes the ad and draws it in every shape you need.
+2. **Verify.** It looks at the pictures and runs the checks. Will an app's buttons cover the words? Can you read them on a phone?
+   Do they stay up long enough? Is the sound at a sensible level?
+3. **Iterate.** It fixes what it finds, then shows you. You say what's still not right.
+
+The checks catch what's broken. Whether the idea is any good is still your call.
+
+<sub>The shop and the messages are invented for this page. The ad, the fix and the summer version are real, and you can
+[open them here](ads/second_half).</sub>
 
 ## Quick start
 
-You need macOS on Apple silicon (see [limits](#limits)), `curl`, and `ffmpeg` with libx264 for films
-(`brew install ffmpeg`).
+You need a Mac with Apple silicon (M1 or newer), about 1 GB of free space, and [Homebrew](https://brew.sh) to install the
+video tool, `ffmpeg`.
 
-```sh
-./bloody-ads setup                    # Blood 0.0.23 into .toolchain/, no global install
-./bloody-ads list
-./bloody-ads contact night_train      # every canvas on one sheet, in out/night_train/
-./bloody-ads story small_hours        # a film, scene by scene
-./bloody-ads render sundown           # PNGs and H.264 MP4s
+### Let your AI do it
+
+Use an AI app that can work with files and run commands on your Mac, such as Claude Code, Codex or Cursor. A chat in a
+browser tab can't do this part. Paste this, with your own last line:
+
+```text
+Get Bloody Ads from https://github.com/<owner>/bloody-ads.git and set it up.
+Read AGENTS.md and skills/bloody-ads/SKILL.md, and work the way they say.
+Then make me an ad: [what you sell, who it's for, and what they should see]
 ```
 
-Blood keeps the packages it fetches and what it has compiled in `~/.cache/blood`, as every Blood project does. A Blood
-you have installed yourself is neither used nor changed.
+### Or do it yourself
 
-Your own:
+In Terminal, with this repository's own address in place of `<owner>`:
 
 ```sh
-./bloody-ads init my_ad               # a blank still with its roles
-./bloody-ads init my_film --film      # a blank film in three scenes
+brew install ffmpeg
+git clone https://github.com/<owner>/bloody-ads.git && cd bloody-ads
+./bloody-ads setup              # a 124 MB download, kept in this folder
+./bloody-ads render less_time   # your first finished ad, in seconds
+open out/less_time              # stills and videos in three shapes
 ```
 
-With an agent: open this repository in it and ask for an ad. [AGENTS.md](AGENTS.md) and the skill in
-[skills/bloody-ads](skills/bloody-ads/SKILL.md) tell it how to work: idea first, look at every sheet, then the checks.
+Setup and that first ad use about 450 MB: the toolchain in this folder and its cache in `~/.cache/blood`. Making and checking more
+ads takes that to around 1 GB, and the cache keeps growing as ads change.
 
-## What is in it
+Then open the folder in your AI app and ask for your own ad.
+
+## Ads to look at and learn from
 
 Every brand, product, price and incident below is invented. The Pascal quotation is real.
 
@@ -50,7 +93,25 @@ Every brand, product, price and incident below is invented. The Pascal quotation
 ![Night train, four shapes](docs/proof/night_train-contact.jpg)
 ![Small hours, five scenes](docs/proof/small_hours-16x9-story.jpg)
 
-## What an ad looks like
+## Under the hood
+
+From here on it gets technical. Your AI reads this so you don't have to.
+
+Ads are written in [Blood](https://github.com/anomalyco/blood) and drawn on the CPU, and the same source gives the same bytes
+every time. There are no templates and no editor.
+
+```sh
+./bloody-ads list
+./bloody-ads contact night_train      # every canvas on one sheet, in out/night_train/
+./bloody-ads story small_hours        # a film, scene by scene
+./bloody-ads render sundown           # PNGs and H.264 MP4s; a long one, allow a few minutes
+./bloody-ads init my_ad               # a blank still with its roles
+./bloody-ads init my_film --film      # a blank film in three scenes
+```
+
+`setup` puts a pinned Blood in `.toolchain/`. A Blood you have installed yourself is neither used nor changed.
+
+### What an ad looks like
 
 An ad is a function from a canvas and a second to a picture. A film adds a reel of scenes and a score.
 
@@ -75,7 +136,7 @@ fn score(_: Ad, _c: core.Controls, mut m: sound.Mix) {
   -16 LUFS. An ad without a score gets a silent track, so players and platforms never miss one.
 - **Controls**: copy, prices and colours change with `--set headline="..."` and no compiling; keep a set as a take.
 
-## Proving it
+### Proving it
 
 ```sh
 ./bloody-ads check        # types, then every canvas, film and soundtrack against the rules
@@ -89,7 +150,7 @@ fn score(_: Ad, _c: core.Controls, mut m: sound.Mix) {
 hook and end card, loudness and more. It proves that nothing is broken. It cannot tell whether the idea is any good,
 so look at the sheets.
 
-## How it is built
+### How it is built
 
 | Where | What |
 |---|---|
@@ -107,7 +168,8 @@ those paths.
 
 ## Limits
 
-- Tested on macOS on Apple silicon. Linux archives of the compiler are pinned in `scripts/BLOOD_SHA`, but untried.
+- Tested on macOS on Apple silicon. The compiler's version is pinned in `scripts/BLOOD_SHA` and the
+  checksums of its archives in `scripts/setup`. Linux archives are among them, but untried.
 - Byte for byte means on one machine with one ffmpeg. Another build of x264 may encode the same frames differently.
 - The 9:16 safe zone is the strictest edge of what others report for Reels, TikTok and Shorts. None of it was
   measured by us, and platforms change; sources are in [`src/core/format.blood`](src/core/format.blood).

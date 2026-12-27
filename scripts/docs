@@ -12,4 +12,16 @@ small() { ffmpeg -v error -y -i "out/$1.mp4" -vf "scale=$2:-2:flags=lanczos" -c:
 small second_half/second_half-9x16 540
 small less_time/less_time-9x16 540
 for ad in small_hours sundown; do small "$ad/$ad-16x9" 1280; small "$ad/$ad-9x16" 540; done
+# What the README opens on: an evening out of sundown, from eleven to eleven, so that its end cuts to its start.
+command -v img2webp > /dev/null || { echo "docs: img2webp is not here; the moving picture needs it (brew install webp)" >&2; exit 2; }
+rm -rf build/hero && mkdir -p build/hero
+ffmpeg -v error -y -i out/sundown/sundown-16x9.mp4 -vf "trim=2.9:10.9,setpts=PTS-STARTPTS,fps=20,scale=1280:-2:flags=lanczos" build/hero/%04d.png
+# Every frame whole (-kmax 1): what img2webp leaves out between frames piles up into blocks in the soft light.
+img2webp -loop 0 -kmin 0 -kmax 1 -lossy -q 82 -m 4 -d 50 build/hero/*.png -o docs/proof/sundown-loop.webp > /dev/null
+# The README's conversation: second_half-draft.jpg is kept from before the price was moved, the rest is drawn as it is now.
+talk() { ffmpeg -v error -y "${@:2}" -q:v 2 -map_metadata -1 -fflags +bitexact "docs/proof/second_half-$1.jpg"; }
+./bloody-ads shot second_half --format 1x1 --at 4.2 > /dev/null
+talk note -i docs/proof/second_half-draft.jpg -i out/second_half/second_half-1x1-shot.png -filter_complex "[0:v]format=rgb24,crop=720:352:330:728,pad=720:368:0:0:white[was];[1:v]format=rgb24,crop=720:352:330:728[is];[was][is]vstack"
+./bloody-ads shot second_half --format 1x1 --at 4.2 --take summer > /dev/null
+talk summer -i out/second_half/second_half-summer-1x1-shot.png -vf scale=720:-2:flags=lanczos
 du -sh docs/proof

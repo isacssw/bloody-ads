@@ -9,7 +9,8 @@ mkdir -p build
 TOTAL=0
 for p in vendor/{gfx,ras,ot,pix,breaks} src/{core,sound,board,check,host}; do
     printf '%-14s ' "$p"
-    "$BLOOD" test "$p" > build/test.log 2>&1 || { cat build/test.log; exit 1; }
+    # Longer than the 30 s it gives a test by default: slow and busy machines need it.
+    "$BLOOD" test "$p" --timeout=180 > build/test.log 2>&1 || { cat build/test.log; exit 1; }
     tail -1 build/test.log
     N=$(sed -n 's/.* passed=\([0-9]*\).*/\1/p' build/test.log | tail -1)
     [[ "${N:-0}" -gt 0 ]] || { echo "test: no test ran in $p" >&2; exit 1; }

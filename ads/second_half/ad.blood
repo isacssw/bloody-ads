@@ -125,10 +125,12 @@ priv fn words(mut b: board.Board, ink: board.Color, cup: core.Rect, next: f32, o
     let quiet = 1.0 - core.clamp01(over * 3.0)
     let full = b.set(show(84.0), b.say("full"), size, s)
     let half = b.set(show(84.0), b.say("half"), size * 0.5, s)
+    // Beside the cups the prices stand clear of the shadows on the ground.
+    let clear = cup.b - cup.w() * 0.24
     b.group(board.Pose { alpha: quiet }) { mut b =>
         let set = core.span(0.27, 0.5).eased(b.t, .Out)
-        b.group(board.Pose { alpha: set, y: (1.0 - set) * -24.0 }) { mut b => b.ink(.Support, if low { full.moved(cup.r + 14.0 - full.box.l, s.b - full.box.b) } else { full.moved(cup.cx() - full.box.cx(), cup.t - 36.0 - full.box.b) }, ink) }
+        b.group(board.Pose { alpha: set, y: (1.0 - set) * -24.0 }) { mut b => b.ink(.Support, if low { full.moved(cup.r + 14.0 - full.box.l, clear - full.box.b) } else { full.moved(cup.cx() - full.box.cx(), cup.t - 36.0 - full.box.b) }, ink) }
         let k = turn.after(1, 0.2).eased(b.t, .Back)
-        b.group(board.Pose { alpha: core.clamp01(k * 2.0) }) { mut b => b.ink(.Support, if low { half.moved(next + 6.0 - half.box.r, s.b - half.box.b) } else { half.moved(s.r - half.box.r, cup.t - 36.0 - half.box.b) }, ink) }
+        b.group(board.Pose { alpha: core.clamp01(k * 2.0) }) { mut b => b.ink(.Support, if low { half.moved(next - 14.0 - half.box.r, clear - half.box.b) } else { half.moved(s.r - half.box.r, cup.t - 36.0 - half.box.b) }, ink) }
     }
 }
