@@ -100,7 +100,7 @@ so look at the sheets.
 | `src/host` | commands, review sheets, encoding, verifying |
 | `ads/` | the ads, one small program each |
 | `brands/faces` | open fonts, their licences beside them |
-| `vendor/` | the CPU renderer, from Napkin Canvas |
+| `vendor/` | the CPU renderer, third-party code |
 
 In `src/`, each layer knows only the ones above it in this table. `pkg` and `examples/` exist because the vendored tests read their files from
 those paths.
@@ -117,7 +117,7 @@ those paths.
 
 ## Thanks and licence
 
-[MIT](LICENSE). The renderer in `vendor/` comes unmodified from Napkin Canvas (908a09f, MIT; see
-[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)). The fonts are under the SIL Open Font License. Scenes, sound and
-the way of working with agents owe much to [Bloodshot](https://github.com/anomalyco/bloodshot); no code of it is here. Bloody Ads
-is independent of both projects and of every platform it names.
+[MIT](LICENSE). Third-party code: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+Scenes, sound and the way of working with agents owe much to [Bloodshot](https://github.com/anomalyco/bloodshot); no code of it
+is here. Bloody Ads is independent of it and of every platform it names.
