@@ -8,6 +8,8 @@
 
 <h1 align="center">Make the ad you mean.</h1>
 
+<p align="center"><b>Your ad as code.</b><br>Read every part. See every change. Make the same ad again.</p>
+
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="#ads-to-look-at-and-learn-from">Ads</a> ·
@@ -21,6 +23,11 @@ You know the moment you're looking for. The words. The pause. The product in the
 **Tell your AI, the way you'd tell a person.** AI is already good at writing code, so Bloody Ads turns the ad into code: every
 word, beat, frame and sound is something your AI can place, check and change. It makes a version, looks at it, fixes what is
 off, and you keep directing until it's the ad you meant.
+
+**Why code?** An AI image tool hands you a finished picture. Ask for a small fix and it guesses at the pixels again, and
+something you liked can change too. Here the picture is drawn from code. Your AI can open it and see why the price sits where it
+does, show you exactly what changed between two versions, and draw the same ad again. A new price is a small edit, and
+whatever that edit doesn't touch stays put.
 
 [![A lamp ad playing: at 11 p.m. a lamp still glares like noon, then a second lamp dims with the sunset in the window](docs/proof/sundown-loop.webp)](docs/proof/sundown-16x9.mp4)
 
