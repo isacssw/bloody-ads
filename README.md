@@ -70,18 +70,18 @@ Use an AI app that can work with files and run commands on your Mac, such as Cla
 browser tab can't do this part. Paste this, with your own last line:
 
 ```text
-Get Bloody Ads from https://github.com/<owner>/bloody-ads.git and set it up.
+Get Bloody Ads from https://github.com/isacssw/bloody-ads.git and set it up.
 Read AGENTS.md and skills/bloody-ads/SKILL.md, and work the way they say.
 Then make me an ad: [what you sell, who it's for, and what they should see]
 ```
 
 ### Or do it yourself
 
-In Terminal, with this repository's own address in place of `<owner>`:
+In Terminal:
 
 ```sh
 brew install ffmpeg
-git clone https://github.com/<owner>/bloody-ads.git && cd bloody-ads
+git clone https://github.com/isacssw/bloody-ads.git && cd bloody-ads
 ./bloody-ads setup              # a 124 MB download, kept in this folder
 ./bloody-ads render less_time   # your first finished ad, in seconds
 open out/less_time              # stills and videos in three shapes
