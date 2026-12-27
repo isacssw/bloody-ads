@@ -33,6 +33,7 @@ is a before and an after (10 to 90 s, best at 15 to 30).
 ./bloody-ads shot <ad> --feed --ui     as a phone shows it, with a platform's buttons over it
 ./bloody-ads shot <ad> --format 4x5 --at 2.4 --crop 0,600,540,400      one place, close up
 ./bloody-ads sound <ad>                the soundtrack as a WAV, with its loudness
+./bloody-ads voice <ad>                speaks ads/<ad>/voice.txt, if the film wants a voice
 ./bloody-ads render <ad>               PNGs and MP4s in out/<ad>/
 ./bloody-ads verify <ad>               check, and the same bytes twice
 ```
@@ -69,6 +70,8 @@ technique, never their layout.
 - Move things for a reason in the idea: the second cup stops at half because it costs half. If everything
   moves, nothing does.
 - Words arrive once, stand still, and get read. The checker allows 0.3 s and 0.25 s a word; give more.
+- A voice is optional. Ask before `./bloody-ads voice --setup`: it downloads about 200 MB. It speaks English; for another language ask
+  for a recording (`--wav`) or a program (`--with`). Say in the hand-over that the voice is synthetic.
 - Hook in at most 5 s, then the case, then an end card that stands at least 1.5 s with brand and call to action.
 
 ## Done

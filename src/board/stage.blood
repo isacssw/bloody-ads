@@ -206,6 +206,15 @@ pub fn Board.arrive_by(mut b: Board, role: Role, s: Block, at: f32, k: Kinetic, 
         }
     }
 }
+/// What is said in the sound called `name`, for `captions`, when that sound is laid at second `at`. Empty for
+/// an optional voice that is not there yet, and for one whose words `bloody-ads voice` was not told.
+pub fn Board.spoken(mut b: Board, name: str, at: f32) -> Vec<core.Caption> {
+    let .Some(i) = b.kit.said.find_index({ s => s.name == name }) else {
+        b.faults.push(Fault { rule: "sound", detail: "no sound is called \"$name\"" })
+        return []
+    }
+    [core.Caption { text: c.text.clone(), from: c.from + at, to: c.to + at, words: [w + at for w in c.words], hold: c.hold } for c in b.kit.said[i].lines]
+}
 /// The caption that is being spoken at `b.t`, set at the foot of `room` in at most two lines, each word in
 /// `on` once it is said and in `off` before that. Nothing when nobody speaks.
 pub fn Board.captions(mut b: Board, all: [core.Caption], ty: Type, size: f32, room: core.Rect, off: Color, on: Color) {

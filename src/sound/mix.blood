@@ -4,8 +4,9 @@ namespace sound
 @derive(Copy, Eq, Show)
 pub enum Bus { Music, Voice, Effect }
 /// Something laid on the mix, kept so that a checker can say what is wrong with it.
-@derive(Copy, Show)
-pub struct Cue { pub bus: Bus, pub from: f32, pub to: f32 }
+/// `name` is that of the file it came from, or empty.
+@derive(Show)
+pub struct Cue { pub bus: Bus, pub from: f32, pub to: f32, pub name: str = "" }
 /// A sound file the ad named. `clip` is empty for an optional one that is not there.
 pub struct Named { pub name: str, pub clip: Option<Clip> }
 
@@ -29,9 +30,14 @@ pub fn Mix.new(seconds: f32, move files: Vec<Named>) -> Mix {
 /// A file by the name the ad gives it. `.None` for an optional file that is not there yet, which is how a
 /// film plays before its voice is recorded.
 pub fn Mix.file(mut m: Mix, name: str) -> Option<Clip> {
-    for f in m.files { if f.name == name { return if f.clip is .Some(c) { .Some(c.clone()) } else { .None } } }
+    for f in m.files { if f.name == name { return if f.clip is .Some(c) { .Some(Clip { name: name.clone(), ..c.clone() }) } else { .None } } }
     m.faults.push("no sound is called \"$name\"")
     .None
+}
+/// How long the file called `name` is, or 0 when it is not there.
+pub fn Mix.length_of(m: Mix, name: str) -> f32 {
+    for f in m.files { if f.name == name { if f.clip is .Some(c) { return c.seconds() } } }
+    0.0
 }
 /// Whether there is a second to lay it at. Passes on what is wrong with the clip itself.
 priv fn lands(mut m: Mix, c: Clip, at: f32, what: str) -> bool {
@@ -40,25 +46,25 @@ priv fn lands(mut m: Mix, c: Clip, at: f32, what: str) -> bool {
     m.faults.push("$what is laid at no second; is a scene misspelt in `reel.at`?")
     false
 }
-priv fn note(mut m: Mix, bus: Bus, at: f32, long: f32) { m.cues.push(Cue { bus, from: at, to: at + long }) }
+priv fn note(mut m: Mix, bus: Bus, at: f32, long: f32, name: str) { m.cues.push(Cue { bus, from: at, to: at + long, name: name.clone() }) }
 /// Lays a bed. It fades out over the last half second of the film if it runs that long.
 pub fn Mix.bed(mut m: Mix, c: Clip, at: f32, gain: f32) {
     if !lands(mut m, c, at, "a bed") { return }
     let c = c.part(0.0, m.seconds - at)
     if at + c.seconds() > m.seconds - 0.05 { c.fade(0.0, 0.5) }
-    note(mut m, .Music, at, c.seconds())
+    note(mut m, .Music, at, c.seconds(), c.name)
     m.music.lay(c, at, gain, 0.0)
 }
 /// Lays someone speaking. Everything on the music bus gives way.
 pub fn Mix.speak(mut m: Mix, c: Clip, at: f32, gain: f32) {
     if !lands(mut m, c, at, "a voice") { return }
-    note(mut m, .Voice, at, c.seconds())
+    note(mut m, .Voice, at, c.seconds(), c.name)
     m.voice.lay(c, at, gain, 0.0)
 }
 /// Lays an effect so that its first sample is at second `at`.
 pub fn Mix.hit(mut m: Mix, c: Clip, at: f32, gain: f32, pan: f32) {
     if !lands(mut m, c, at, "an effect") { return }
-    note(mut m, .Effect, at, 0.0)
+    note(mut m, .Effect, at, 0.0, c.name)
     m.effect.lay(c, at, gain, pan)
 }
 

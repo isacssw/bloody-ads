@@ -196,6 +196,22 @@ fn score(_: Ad, _c: core.Controls, mut m: sound.Mix) {
   -16 LUFS. An ad without a score gets a silent track, so players and platforms never miss one.
 - **Controls**: copy, prices and colours change with `--set headline="..."` and no compiling; keep a set as a take.
 
+### Giving it a voice
+
+Optional, and nothing else here needs it: `setup`, `test`, `render` and the rest never ask for Python or a model.
+
+```sh
+./bloody-ads voice --setup                       # once: Kokoro, a local English voice, into .toolchain/kokoro (316 MB there)
+./bloody-ads voice my_film                       # speaks ads/my_film/voice.txt, a caption to a line
+./bloody-ads voice my_film --voice am_michael --speed 1.1 --scene graph
+./bloody-ads voice my_film --wav recording.wav   # your own voice, in any language
+./bloody-ads voice my_film --with ./my-tts       # or any program: <text file> <wav to write> <voice> <speed>
+```
+
+It writes `voice.wav` and `voice.json` (when every line and word is said) to `ads/my_film/assets/`, and says so if they do not fit
+the scene or the film. Films read only those two files, so rendering and verifying speak nothing. A line is spoken once and kept in
+`build/voice/` until its words, voice, speed or the model change. `b.spoken("voice", 0.6)` gives the captions, lit word by word.
+
 ### Proving it
 
 ```sh
@@ -234,7 +250,8 @@ those paths.
 - The 9:16 safe zone is the strictest edge of what others report for Reels, TikTok and Shorts. None of it was
   measured by us, and platforms change; sources are in [`src/core/format.blood`](src/core/format.blood).
 - It draws in two dimensions. For path-traced film, use Bloodshot and bring its frames in as pictures.
-- There is no text-to-speech. Record or generate a voice elsewhere and name the file.
+- Text-to-speech is optional and local: `./bloody-ads voice` speaks English with Kokoro once you have run `voice --setup`.
+  For another language bring a recording or a program of your own. Kokoro is tried on Apple silicon only.
 - Blood is young and so is this. Expect things to change.
 
 ## Thanks and licence

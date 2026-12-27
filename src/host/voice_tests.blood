@@ -1,0 +1,136 @@
+/// Speech without a voice: a small shell script stands in for one, so none of this needs Kokoro.
+namespace host
+
+priv fn why<T>(r: Result<T, Stop>) -> str { match r { .Err(e) => e.detail.clone(), .Ok(_) => "" } }
+/// An empty folder of its own for a test, in build/.
+priv fn folder(name: str) -> str needs { std.sys.Fs } fails { Stop } {
+    let path = "build/voice-test-$name"
+    if there(path) { let _ = try std.sys.Fs.remove_tree(path) }
+    make_dir(path)?
+    path
+}
+/// Half a second of a tone at `rate`, with a tenth of silence before and three after, one channel.
+priv fn tone_file(rate: u32, hz: f32) -> Vec<u8> {
+    let n = (rate.to_f32() * 0.9).to_u64()
+    let b = std.bytes.Bytes.new()
+    b.push_str("RIFF")
+    b.push_u32_le((n * 2 + 36).to_u32())
+    b.push_str("WAVEfmt ")
+    b.push_u32_le(16)
+    b.push_u16_le(1)
+    b.push_u16_le(1)
+    b.push_u32_le(rate)
+    b.push_u32_le(rate * 2)
+    b.push_u16_le(2)
+    b.push_u16_le(16)
+    b.push_str("data")
+    b.push_u32_le((n * 2).to_u32())
+    for i in 0..n {
+        let t = i.to_f32() / rate.to_f32()
+        let x: f32 = if t >= 0.1 && t < 0.6 { std.f32.sin(6.283_185_5 * hz * t) * 0.5 } else { 0.0 }
+        let v = std.f32.round(x * 32767.0).to_i32()
+        b.push_u16_le((if v < 0 { v + 65536 } else { v }).to_u16())
+    }
+    b.view_of().to_vec()
+}
+/// Says every line as the same tone, gives its first two words a time, and notes that it was asked.
+priv fn stand_in(dir: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    write("$dir/tone.wav", tone_file(48000, 440.0))?
+    write("$dir/quiet.wav", sound.silence(0.5).to_wav())?
+    let path = "$dir/speaker"
+    write(path, std.bytes.of_str("#!/bin/sh\nd=$dir\ncat \"$$1\" >> $$d/asked\ncase \"$$3\" in broken) exit 3 ;; idle) exit 0 ;; quiet) cp $$d/quiet.wav \"$$2\"; exit 0 ;; esac\ncp $$d/tone.wav \"$$2\"\nprintf '0.1\\n0.35\\n' > \"$$2.words\"\n"))?
+    let c = std.sys.command("chmod")
+    c.args.push("+x")
+    c.args.push(path.clone())
+    try { let _ = std.sys.Process.run(c)? } catch { _ => fail Stop { detail: "chmod" } }
+    path
+}
+priv fn close_to(a: f64, b: f64) -> bool { std.f64.abs(a - b) <= 0.002 }
+
+test "a script is spoken line by line, once, and laid end to end with its times" { provide { std.sys.Host } {
+    let dir = folder("script")?
+    let with = stand_in(dir)?
+    write("$dir/voice.txt", std.bytes.of_str("Two  words\n\nTwo more here\n"))?
+    let w = Wanted { with: with.clone(), scene: "graph" }
+    let (said, fresh) = make_voice(w, dir, "$dir/kept")?
+    assert fresh == 2 && said.lines.len() == 2 && said.measured && said.scene == "graph"
+    // What the tone has of silence is cut to 0.02 and 0.08 s; an empty line rests 0.7 s.
+    assert said.lines[0].text == "Two words" && close_to(said.lines[0].from, 0.02) && close_to(said.lines[0].to, 0.52)
+    assert close_to(said.lines[1].from, 0.6 + 0.7 + 0.02) && close_to(said.seconds, 1.9)
+    // Two times for two words are taken; two times for three words are not.
+    assert said.lines[0].words.len() == 2 && close_to(said.lines[0].words[1], 0.27) && said.lines[1].words.is_empty()
+    let first = read("$dir/assets/voice.wav")?
+    let clip = clip_of("$dir/assets/voice.wav")?
+    assert std.f32.abs(clip.seconds() - 1.9) < 0.002 && clip.part(0.7, 1.2).is_silent()
+    let .Some(back) = said_beside("$dir/assets/voice.wav")? else { assert false; return }
+    // The first caption stands 0.6 s of the 0.8 s until the next.
+    assert std.f32.abs(back.captions()[0].hold - 0.6) < 0.001
+    assert back.captions()[1].text == "Two more here" && back.script == "$dir/voice.txt"
+    // Again, and nobody is asked; the bytes are the same.
+    let (_, again) = make_voice(w, dir, "$dir/kept")?
+    assert again == 0 && read("$dir/assets/voice.wav")? == first
+    assert text_of("$dir/asked")? == "Two words\nTwo more here\n"
+    // Another line, voice or speed is another sound; the lines that stayed are kept.
+    write("$dir/voice.txt", std.bytes.of_str("Two words\nChanged\n"))?
+    assert stale(said, 1.9)?.contains("has changed") && stale(said, 3.0)?.contains("another recording")
+    assert make_voice(w, dir, "$dir/kept")?.1 == 1
+    assert make_voice(Wanted { voice: "other", ..w.clone() }, dir, "$dir/kept")?.1 == 2
+    assert make_voice(Wanted { speed: 1.1, ..w.clone() }, dir, "$dir/kept")?.1 == 2
+    // So is another version of the program.
+    write(with, std.bytes.of_str("${text_of(with)?}# 2\n"))?
+    assert make_voice(w, dir, "$dir/kept")?.1 == 2
+} }
+test "a voice at 24 kHz comes in at 48, as loud and as clean" { provide { std.sys.Host } {
+    let dir = folder("rate")?
+    write("$dir/a.wav", tone_file(24000, 1000.0))?
+    let c = clip_of("$dir/a.wav")?
+    assert std.f32.abs(c.seconds() - 0.9) < 0.001 && std.f32.abs(c.peak() - 0.5) < 0.02
+    // Away from its ends it is that tone and nothing else.
+    for i in 9600..24000u64 { assert std.f32.abs(c.l[i] - std.f32.sin(6.283_185_5 * 1000.0 * i.to_f32() / 48000.0) * 0.5) < 0.004 && c.l[i] == c.r[i] }
+} }
+test "a recording is taken as it is, its words spread over what is heard" { provide { std.sys.Host } {
+    let dir = folder("recording")?
+    write("$dir/mine.wav", tone_file(48000, 440.0))?
+    let (said, _) = make_voice(Wanted { wav: "$dir/mine.wav", say: "same\\nsize" }, dir, "$dir/kept")?
+    assert !said.measured && said.by == "recording" && close_to(said.seconds, 0.9) && said.script == ""
+    assert said.lines.len() == 2 && close_to(said.lines[0].from, 0.1) && close_to(said.lines[0].to, 0.35) && close_to(said.lines[1].to, 0.6)
+    assert make_voice(Wanted { wav: "$dir/mine.wav" }, dir, "$dir/kept")?.0.lines.is_empty()
+    // One that somebody put in place is described, never replaced.
+    write("$dir/assets/own.wav", tone_file(48000, 220.0))?
+    let was = read("$dir/assets/own.wav")?
+    assert why(try make_voice(Wanted { wav: "$dir/mine.wav", name: "own" }, dir, "$dir/kept")).contains("not made by")
+    let _ = make_voice(Wanted { wav: "$dir/assets/own.wav", say: "mine", name: "own" }, dir, "$dir/kept")?
+    assert read("$dir/assets/own.wav")? == was && said_beside("$dir/assets/own.wav")? is .Some(_)
+} }
+test "what cannot be spoken says why" { provide { std.sys.Host } {
+    let dir = folder("why")?
+    let with = stand_in(dir)?
+    for (w, want) in [
+        (Wanted { with: with.clone() }, "nowhere/voice.txt")
+        (Wanted { say: "hello", with: "$dir/nobody" }, "no $dir/nobody")
+        (Wanted { say: "hello", wav: "$dir/tone.wav", voice: "x" }, "--wav is a voice already")
+        (Wanted { say: "hello", script: "x" }, "not both")
+    ] { assert why(try make_voice(w, "nowhere", "nowhere/kept")).contains(want) }
+    for (voice, want) in [("broken", "could not say"), ("idle", "wrote no WAV"), ("quiet", "gave silence")] {
+        assert why(try make_voice(Wanted { say: "hello", with: with.clone(), voice: voice.clone() }, dir, "$dir/kept")).contains(want)
+        assert !there("$dir/assets/voice.wav")
+    }
+    let missing = Speaker { program: "$dir/venv/python", first: [], mark: "", name: "kokoro" }
+    assert why(try say_once(missing, "hello", "", 1.0, "$dir/kept")).contains("voice --setup")
+} }
+test "the options of a voice" {
+    let w = Wanted {}
+    assert (try w.take("--speed", "1.2")).ok() == .Some(true) && w.speed == 1.2
+    assert (try w.take("--as", "hook")).ok() == .Some(true) && w.name == "hook"
+    assert (try w.take("--crop", "1")).ok() == .Some(false)
+    assert why(try w.take("--speed", "3")).contains("0.5 to 2") && why(try w.take("--as", "../x")).contains("small letters")
+}
+test "a voice may be as long as its scene, or as the film" {
+    let r = core.Reel.new()
+    r.cut("a", .Hook, 3.0)
+    r.cut("b", .Cta, 9.0)
+    let ad = board.Ad { name: "x", idea: "", faces: [], film: .Some(board.Film { reel: move r, poster: 1.0 }) }
+    assert (try room_for(ad, "")).ok() == .Some(12.0f32) && (try room_for(ad, "a")).ok() == .Some(3.0f32)
+    assert why(try room_for(ad, "c")).contains("there are a, b")
+    assert why(try room_for(board.Ad { name: "x", idea: "", faces: [] }, "")).contains("does not move")
+}

@@ -104,18 +104,31 @@ pub fn Reel.act(r: Reel, a: Act) -> Span {
 
 /// Words that are spoken, and when. `words_said` tells which of them the voice has reached.
 @derive(Show)
-pub struct Caption { pub text: str, pub from: f32, pub to: f32 }
+pub struct Caption {
+    pub text: str
+    pub from: f32
+    pub to: f32
+    /// The second each word begins, when that was measured. Left empty, long words get more time than short ones.
+    pub words: Vec<f32> = []
+    /// How long it still stands once it is said, for those who read slower than others speak.
+    pub hold: f32 = 0.0
+}
 pub fn caption(from: f32, to: f32, text: str) -> Caption { Caption { text: text.clone(), from, to } }
 /// The caption at second `t`, if any.
 pub fn caption_at(all: [Caption], t: f32) -> Option<u64> {
-    for i in 0..all.len() { if t >= all[i].from && t < all[i].to { return .Some(i) } }
+    for i in 0..all.len() { if t >= all[i].from && t < all[i].to + all[i].hold { return .Some(i) } }
     .None
 }
-/// How many words have begun by second `t`, giving long words more time than short ones.
+/// How many words have begun by second `t`.
 pub fn Caption.words_said(c: Caption, t: f32) -> u64 {
     let words: Vec<u64> = []
     let all: f32 = 0.0
     for w in c.text.split(" ") { if !w.is_empty() { words.push(w.len() + 2); all += (w.len() + 2).to_f32() } }
+    if words.len() > 0 && c.words.len() == words.len() {
+        let begun: u64 = 0
+        for w in c.words { if t >= w { begun += 1 } }
+        return if t >= c.from { std.num.max(1u64, begun) } else { begun }
+    }
     let k = span(c.from, c.to).at(t) * all
     let run: f32 = 0.0
     let n: u64 = 0

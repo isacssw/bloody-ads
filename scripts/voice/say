@@ -1,0 +1,8 @@
+#!/bin/sh
+# The voices a Mac brings, in many languages: ./bloody-ads voice <ad> --with scripts/voice/say --voice Alice
+# `say -v '?'` lists them. Whether a system voice may be used in an ad is for Apple's licence to say.
+# This is also all there is to a program for --with: <text file> <wav to write> <voice> <speed>.
+[ -z "$3" ] || set -- "$1" "$2" "$3" "$4" -v "$3"
+text=$1 out=$2 rate=$(awk "BEGIN { printf \"%d\", 175 * $4 }")
+shift 4
+exec say "$@" -r "$rate" -f "$text" -o "$out" --file-format=WAVE --data-format=LEI16@24000

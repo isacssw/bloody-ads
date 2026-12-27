@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Kokoro, a small English voice that runs on this machine, into .toolchain/kokoro/ and nowhere else. Only
+# `./bloody-ads voice` uses it, and nothing else asks for it.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+DIR=.toolchain/kokoro
+FROM=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1
+mkdir -p "$DIR"
+# Python 3.12 or 3.13: the packages are pinned for those.
+PY=""; for v in 3.12 3.13; do [[ -n "$PY" ]] || PY=$(command -v "python$v" || true); done
+if command -v uv > /dev/null; then
+    [[ -x "$DIR/venv/bin/python" ]] || uv venv -q --python 3.12 "$DIR/venv"
+    uv pip install -q --python "$DIR/venv/bin/python" -r scripts/voice/requirements.txt
+elif [[ -n "$PY" ]]; then
+    [[ -x "$DIR/venv/bin/python" ]] || "$PY" -m venv "$DIR/venv"
+    "$DIR/venv/bin/python" -m pip install -q --disable-pip-version-check -r scripts/voice/requirements.txt
+else
+    echo "voice: Kokoro needs uv, or Python 3.12 or 3.13 (brew install uv)" >&2; exit 2
+fi
+# The model as fp16: half the download of the full one, with the same timings.
+get() {
+    if [[ -f "$DIR/$1" ]] && echo "$2  $DIR/$1" | shasum -a 256 -c - > /dev/null 2>&1; then return; fi
+    curl -fL --retry 3 -o "$DIR/$1.part" "$FROM/$1"
+    echo "$2  $DIR/$1.part" | shasum -a 256 -c - > /dev/null || { rm -f "$DIR/$1.part"; echo "voice: $1 is not the file that was pinned" >&2; exit 1; }
+    mv "$DIR/$1.part" "$DIR/$1"
+}
+get kokoro-v1.0.fp16.onnx f3a290d384fbb27966d462905c71a46cef9e5fd00516b40df32a0b4afe77ac96
+get voices-v1.0.bin bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d
+echo "Kokoro is here: $DIR"

@@ -176,6 +176,20 @@ fn score(_: Ad, _c: core.Controls, mut m: sound.Mix) {
 - **声音**：内置小型合成器，可生成背景音乐和音效；也能用你自己的音频文件；人声响起时自动压低音乐，母带响度为 -16 LUFS。没有配乐的广告会带一条静音音轨，免得播放器和平台因为缺少音轨而出问题。
 - **可调项**：用 `--set headline="..."` 就能改文案、价格和颜色，无需编译；一组设置可以存成一个 take。
 
+### 配上人声
+
+这是可选功能，其他部分都不依赖它：`setup`、`test`、`render` 等命令从不需要 Python 或模型。
+
+```sh
+./bloody-ads voice --setup                       # 只需一次：把本地英文语音 Kokoro 装进 .toolchain/kokoro（占用 316 MB）
+./bloody-ads voice my_film                       # 朗读 ads/my_film/voice.txt，一行就是一条字幕
+./bloody-ads voice my_film --voice am_michael --speed 1.1 --scene graph
+./bloody-ads voice my_film --wav recording.wav   # 用你自己的录音，任何语言都行
+./bloody-ads voice my_film --with ./my-tts       # 或接入任意程序：<文本文件> <要写入的 wav> <声音> <语速>
+```
+
+它会在 `ads/my_film/assets/` 里写入 `voice.wav` 和 `voice.json`（每一行、每个词开口的时间）；如果放不进场景或整支短片，它会告诉你。短片只读取这两个文件，所以渲染和验证时不会重新生成语音。每一行只朗读一次，结果存在 `build/voice/`，直到文字、声音、语速或模型有变才会重做。`b.spoken("voice", 0.6)` 给出字幕，逐词点亮。
+
 ### 拿出证明
 
 ```sh
@@ -209,7 +223,7 @@ fn score(_: Ad, _c: core.Controls, mut m: sound.Mix) {
 - “字节完全相同”指的是在同一台机器上、用同一个 ffmpeg。换一个 x264 构建版本，同样的画面编码出来可能不同。
 - 9:16 的安全区，取的是他人公布的 Reels、TikTok 和 Shorts 数据中最严格的边界。这些都不是我们实测的，平台也会变；来源见 [`src/core/format.blood`](src/core/format.blood)。
 - 它只画二维画面。想要路径追踪渲染的影片，请用 Bloodshot 制作，再把画面帧作为图片导入。
-- 不带文字转语音。请在别处录制或生成人声，再指定文件名。
+- 文字转语音是可选功能，在本机运行：先执行一次 `voice --setup`，`./bloody-ads voice` 就能用 Kokoro 朗读英文。其他语言请自备录音，或接入你自己的语音程序。Kokoro 只在 Apple 芯片上试过。
 - Blood 还很年轻，这个项目也是。以后难免会有变动。
 
 ## 致谢与许可证
