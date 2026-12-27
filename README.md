@@ -104,6 +104,40 @@ ads takes that to around 1 GB, and the cache keeps growing as ads change.
 
 Then open the folder in your AI app and ask for your own ad.
 
+## Bring your own data
+
+You know things about your customers that no AI does: which ad sold, which one flopped, the words people use when they write to
+you. Put that in a folder and your AI can start from there instead of guessing.
+
+Make a folder for your brand inside `brands/` and drop in whatever you have. It doesn't have to be tidy, and you don't need all
+of it. For an invented cup shop, it could look like this:
+
+```text
+brands/corner_cups/
+  past-ads.csv       what you ran, what each sale cost (CPA), what came back (ROAS)
+  winners/           pictures of the ads that did best
+  brand-guide.pdf    your colours, your typefaces, what you never say
+  hooks.md           opening lines that worked, and ones you want to try
+  customers.md       what people told you, in their own words
+```
+
+Then tell your AI where to look:
+
+```text
+Read everything in brands/corner_cups and tell me what our best ads have in common.
+Then make a new ad that builds on it, check it, and show me which of our notes you used.
+```
+
+**There's nothing to connect.** Your AI does the reading and the thinking: your folder for what worked, and
+[AGENTS.md](AGENTS.md) and [the ad-making guide](skills/bloody-ads/SKILL.md) for how to work here. Bloody Ads does the making and
+the checking. The checks can tell you the ad isn't broken; whether it sells, you find out by running it.
+
+Bloody Ads doesn't send your files anywhere, but your AI app does read them, so take out customers' names and anything private
+first. If you share your copy of this project, leave that folder out.
+
+Brand packs with a set structure, and sets of winning ads to refer to, are planned for `v0.3`; for now, it's a plain
+folder and your AI.
+
 ## Ads to look at and learn from
 
 Every brand, product, price and incident below is invented. The Pascal quotation is real.
