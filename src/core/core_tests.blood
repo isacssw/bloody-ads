@@ -24,6 +24,16 @@ test "the tall safe zone is the strictest edge of every placement" {
     let m = strictest()
     assert m.top == 288.0 && m.right == 192.0 && m.bottom == 672.0 && m.left == 120.0
 }
+test "a tall canvas for one platform has the margins of that platform alone" {
+    for p in placements() {
+        let .Some(f) = format_named("9x16-${p.name}") else { assert false; return }
+        assert f.shape == .Tall && f.w == 1080 && f.h == 1920
+        assert f.safe.top == p.safe.top && f.safe.right == p.safe.right && f.safe.bottom == p.safe.bottom && f.safe.left == p.safe.left
+    }
+    let (.Some(meta), .Some(all)) = (format_named("9x16-meta"), format_named("9x16")) else { assert false; return }
+    assert meta.safe.left == 65.0 && meta.safe.right == 65.0 && all.safe.right == 192.0
+    assert format_named("9x16-nobody") is .None
+}
 test "wide follows square unless it is told" {
     let p = Per { tall: 1.0, portrait: 2.0, square: 3.0 }
     assert p.of(.Wide) == 3.0 && p.of(.Link) == 3.0

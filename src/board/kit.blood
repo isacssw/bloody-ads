@@ -12,7 +12,10 @@ priv struct Line { wide: f32, pieces: Vec<Piece>, missing: bool }
 /// A picture by name. Copy it freely.
 @derive(Copy, Eq, Show)
 pub struct Photo { pub w: f32, pub h: f32, priv image: gfx.Image }
-priv struct Named { name: str, photo: Photo }
+/// `solid` says for a grid of `GRID` by `GRID` places whether the picture is there or see-through.
+priv struct Named { name: str, photo: Photo, solid: Vec<bool> }
+/// How finely a mark's shape is known: so many places across, and as many down.
+pub const GRID: u64 = 64
 
 pub struct Kit {
     priv faces: Vec<Loaded>
@@ -62,7 +65,12 @@ pub fn Kit.add_face(mut k: Kit, name: str, move bytes: Vec<u8>) fails { Error } 
 pub fn Kit.add_photo(mut k: Kit, name: str, bytes: [u8]) fails { Error } {
     let .Some(p) = pix.decode(bytes, pix.How {}) else { fail Error { detail: "picture \"$name\" is not a file this can read" } }
     let photo = k.keep_pixels(p.w, p.h, p.rgba)
-    k.photos.push(Named { name: name.clone(), photo })
+    let solid: Vec<bool> = []
+    for j in 0..GRID { for i in 0..GRID {
+        let (x, y) = ((i * 2 + 1) * p.w.to_u64() / (GRID * 2), (j * 2 + 1) * p.h.to_u64() / (GRID * 2))
+        solid.push(p.rgba[(y * p.w.to_u64() + x) * 4 + 3] >= 128)
+    } }
+    k.photos.push(Named { name: name.clone(), photo, solid: move solid })
 }
 /// Pixels as red, green, blue, alpha.
 pub fn Kit.keep_pixels(mut k: Kit, w: u32, h: u32, rgba: [u8]) -> Photo {

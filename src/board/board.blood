@@ -2,9 +2,10 @@
 namespace board
 
 /// What a mark is for. The checker holds each to its own rules. `Detail` is lettering that belongs to
-/// a picture, such as the words in a recreated interface: nobody has to read all of it.
+/// a picture, such as the words in a recreated interface: nobody has to read all of it. `Price` is what it
+/// costs, now or before; it may be as large as the headline or larger.
 @derive(Copy, Eq, Show)
-pub enum Role { Headline, Support, Cta, Brand, Legal, Product, Detail }
+pub enum Role { Headline, Support, Price, Cta, Brand, Legal, Product, Detail }
 
 /// What a mark reported when it was drawn, in the canvas's own pixels.
 pub struct Mark {
@@ -29,7 +30,34 @@ pub struct Mark {
     pub covered: bool = false
     /// Drawn while one scene gives way to another.
     pub busy: bool = false
+    /// The button a call to action stands on; empty when it has none.
+    pub plate: core.Rect = core.Rect { l: 0.0, t: 0.0, r: 0.0, b: 0.0 }
+    /// Its place was said with `claim`, not drawn by the call that reported it.
+    pub claimed: bool = false
+    /// What of a claimed place has nothing drawn in it, in words; empty when all is well.
+    pub hollow: str = ""
+    /// Words may lie on it.
+    pub under: bool = false
+    /// Struck out on purpose.
+    pub struck: bool = false
+    /// Which places of its box are filled, `GRID` by `GRID`, row by row. Only for pictures, and only when judged.
+    pub solid: Vec<bool> = []
 }
+/// How much of `r` (0..1) lies on what the mark really fills.
+pub fn Mark.holds_of(m: Mark, r: core.Rect) -> f32 {
+    let q = m.box.meet(r)
+    if m.solid.is_empty() || q.is_empty() || r.is_empty() { return 0.0 }
+    let (w, h) = (m.box.w() / GRID.to_f32(), m.box.h() / GRID.to_f32())
+    let sum: f32 = 0.0
+    for j in 0..GRID { for i in 0..GRID {
+        if !m.solid[j * GRID + i] { continue }
+        let c = core.rect(m.box.l + w * i.to_f32(), m.box.t + h * j.to_f32(), w, h).meet(r)
+        if !c.is_empty() { sum += c.w() * c.h() }
+    } }
+    sum / (r.w() * r.h())
+}
+/// Where a callout ends, and what it says it points at.
+pub struct Pointer { pub what: str, pub x: f32, pub y: f32, pub alpha: f32, pub busy: bool }
 /// Something the ad asked for that is not there.
 pub struct Fault { pub rule: str, pub detail: str }
 /// Where a mark was drawn and what its pixels were, to see later whether they still are.
@@ -58,11 +86,17 @@ pub struct Board {
     priv clip: core.Rect
     priv open: Option<u64>
     priv trail: Vec<Trail>
+    pub pointers: Vec<Pointer>
+    /// Boxes filled so far, any of which may turn out to be a button.
+    priv plates: Vec<core.Rect>
+    /// The canvas at every `STEP`th pixel as it is without anything standing on it, and where something does.
+    priv bare: Vec<u32>
+    priv drawn: Vec<bool>
     /// Scenes that are drawn while they give way to each other.
     priv joins: u32
 }
 /// A finished canvas.
-pub struct Shot { pub w: u32, pub h: u32, pub rgba: Vec<u8>, pub marks: Vec<Mark>, pub faults: Vec<Fault>, pub frame: core.Rect, pub safe: core.Rect }
+pub struct Shot { pub w: u32, pub h: u32, pub rgba: Vec<u8>, pub marks: Vec<Mark>, pub faults: Vec<Fault>, pub frame: core.Rect, pub safe: core.Rect, pub pointers: Vec<Pointer> = [] }
 
 /// Draws `art` at second `t`. `judge` measures contrast and what is covered as it goes.
 pub fn shoot<A: Art>(art: A, f: core.Format, t: f32, controls: core.Controls, judge: bool, mut kit: Kit) -> Shot {
@@ -99,10 +133,15 @@ pub fn Board.new(f: core.Format, t: f32, controls: core.Controls, judge: bool, m
     let b = Board {
         frame, shape: f.shape, u: std.num.min(w, h) / 100.0, t
         safe: core.Rect { l: f.safe.left, t: f.safe.top, r: w - f.safe.right, b: h - f.safe.bottom }
-        controls: controls.clone(), marks: [], faults: [], kit: move kit, judge, alpha: 1.0, sheets: 0, clip: frame, open: .None, trail: [], joins: 0
+        controls: controls.clone(), marks: [], faults: [], kit: move kit, judge, alpha: 1.0, sheets: 0, clip: frame, open: .None, trail: [], joins: 0, pointers: [], plates: [], bare: [], drawn: []
         c: ras.Canvas.on(f.w.to_i32(), f.h.to_i32(), gfx.WHITE)
     }
     b.c.swap_cache(mut b.kit.cache)
+    if judge {
+        let n = across(w) * across(h)
+        b.bare = Vec.filled(n, 0xffffffu32)
+        b.drawn = Vec.filled(n, false)
+    }
     b
 }
 /// The pixels, and the kit back to who lent it.
@@ -120,7 +159,7 @@ pub fn Board.finish(move b: Board, mut kit: Kit) -> Shot {
         if far(px[i], x) + far(px[i + 1], y) + far(px[i + 2], z) > 90 { off[s.mark] += 1 }
     }
     for i in 0..b.marks.len() { b.marks[i].covered = all[i] > 0 && off[i] * 50 > all[i] }
-    Shot { w: w.to_u32(), h: h.to_u32(), rgba: move px, marks: b.marks.clone(), faults: b.faults.clone(), frame: b.frame, safe: b.safe }
+    Shot { w: w.to_u32(), h: h.to_u32(), rgba: move px, marks: b.marks.clone(), faults: b.faults.clone(), frame: b.frame, safe: b.safe, pointers: b.pointers.clone() }
 }
 priv fn far(a: u8, b: u8) -> u32 { if a > b { (a - b).to_u32() } else { (b - a).to_u32() } }
 fn Board.fault(mut b: Board, rule: str, detail: str) {
@@ -152,6 +191,121 @@ priv fn seen(b: Board, r: core.Rect) -> core.Rect { let q = b.c.matrix().map_rec
 priv fn scale_of(b: Board) -> f32 { let m = b.c.matrix(); std.f32.sqrt(std.f32.abs(m.sx * m.sy - m.kx * m.ky)) }
 fn Board.solid(c: Color) -> gfx.Paint { gfx.Paint.fill(c.raw()) }
 
+// What stands on the ground
+
+/// The ground is what covers the whole canvas, and light and shadow on it. Everything else is a thing. A claim
+/// is held against this: where only ground is to be seen, nothing was drawn.
+priv const STEP: u64 = 4
+priv fn across(x: f32) -> u64 { (x.to_u64() + STEP - 1) / STEP }
+/// The points of the coarse canvas inside `r`: from x, to x, from y, to y.
+priv fn points_in(b: Board, r: core.Rect) -> (u64, u64, u64, u64) {
+    let q = r.meet(b.frame)
+    if q.is_empty() { return (0, 0, 0, 0) }
+    (across(std.f32.ceil(q.l)), across(std.f32.ceil(q.r)), across(std.f32.ceil(q.t)), across(std.f32.ceil(q.b)))
+}
+/// One row of the coarse canvas, from point `x0` to `x1`.
+priv fn row_of(b: Board, y: u64, x0: u64, x1: u64) -> Vec<u32> {
+    let px = b.c.pixels((x0 * STEP).to_i32(), (y * STEP).to_i32(), ((x1 - x0 - 1) * STEP + 1).to_i32(), 1)
+    [(px[i * STEP * 4].to_u32() << 16) | (px[i * STEP * 4 + 1].to_u32() << 8) | px[i * STEP * 4 + 2].to_u32() for i in 0..(x1 - x0)]
+}
+priv fn differs(a: u32, b: u32) -> bool {
+    let sum: u32 = 0
+    for k in [0u32, 8, 16] { sum += far(((a >> k) & 255).to_u8(), ((b >> k) & 255).to_u8()) }
+    sum > 12
+}
+/// To call before something is drawn that belongs to the ground, with `settle` after it: what stood there
+/// so far still does, unless it is painted out.
+priv fn unsettle(mut b: Board, at: core.Rect, solid: bool) {
+    let all = solid && at.holds(b.frame) && b.clip.holds(b.frame)
+    if all && b.sheets == 0 { b.plates.truncate(0) }
+    if !b.judge || b.sheets > 0 { return }
+    let (x0, x1, y0, y1) = points_in(b, at)
+    if x1 <= x0 || y1 <= y0 { return }
+    let w = across(b.frame.r)
+    for y in y0..y1 {
+        if all { for x in x0..x1 { b.drawn[y * w + x] = false }; continue }
+        let row = row_of(b, y, x0, x1)
+        for x in x0..x1 { if differs(row[x - x0], b.bare[y * w + x]) { b.drawn[y * w + x] = true } }
+    }
+}
+/// What is to be seen in `at` now is ground.
+priv fn settle(mut b: Board, at: core.Rect) {
+    if !b.judge || b.sheets > 0 { return }
+    let (x0, x1, y0, y1) = points_in(b, at)
+    if x1 <= x0 || y1 <= y0 { return }
+    let w = across(b.frame.r)
+    for y in y0..y1 {
+        let row = row_of(b, y, x0, x1)
+        for x in x0..x1 { b.bare[y * w + x] = row[x - x0] }
+    }
+}
+/// Whether a box is the ground, because it covers the canvas. Any other is a thing, perhaps a button.
+priv fn is_ground(b: Board, at: core.Rect) -> bool { at.holds(b.frame) && b.clip.holds(b.frame) }
+priv fn paint_box(mut b: Board, r: core.Rect, radius: f32, solid: bool, paint: gfx.Paint) {
+    let at = seen(b, r)
+    let ground = is_ground(b, at)
+    if ground { unsettle(mut b, at, solid) } else { b.plates.push(at) }
+    b.c.draw_round_rect(raw(r), radius, paint, b.kit.st)
+    if ground { settle(mut b, at) }
+}
+/// What of `at` is empty, and which places of it are filled.
+priv fn look_at(b: Board, at: core.Rect) -> (str, Vec<bool>) {
+    let full: Vec<bool> = Vec.filled(GRID * GRID, true)
+    if !b.judge || b.joins > 0 { return ("", full) }
+    if b.sheets > 0 { return ("unseen", full) }
+    let (x0, x1, y0, y1) = points_in(b, at.meet(b.clip))
+    // Too small to tell, or off the canvas.
+    if x1 < x0 + 2 || y1 < y0 + 2 { return ("", full) }
+    let w = across(b.frame.r)
+    let (mx, my) = ((x0 + x1) / 2, (y0 + y1) / 2)
+    // Left, right, top, bottom: how many points there are, and how many have something on them.
+    let (all, hit): ([u64; 4], [u64; 4]) = ([0; 4], [0; 4])
+    let there: Vec<bool> = []
+    for y in y0..y1 {
+        let row = row_of(b, y, x0, x1)
+        for x in x0..x1 {
+            let on = b.drawn[y * w + x] || differs(row[x - x0], b.bare[y * w + x])
+            there.push(on)
+            for side in [if x < mx { 0u64 } else { 1 }, if y < my { 2 } else { 3 }] { all[side] += 1; if on { hit[side] += 1 } }
+        }
+    }
+    let empty: Vec<str> = []
+    let names: [str; 4] = ["the left half", "the right half", "the upper half", "the lower half"]
+    for i in 0..4u64 { if hit[i] * 20 < all[i] { empty.push(names[i].clone()) } }
+    let solid: Vec<bool> = []
+    for j in 0..GRID { for i in 0..GRID {
+        let x = (at.l + at.w() * (i.to_f32() + 0.5) / GRID.to_f32()) / STEP.to_f32()
+        let y = (at.t + at.h() * (j.to_f32() + 0.5) / GRID.to_f32()) / STEP.to_f32()
+        let inside = x >= x0.to_f32() && y >= y0.to_f32() && x < x1.to_f32() && y < y1.to_f32()
+        solid.push(inside && there[(y.to_u64() - y0) * (x1 - x0) + x.to_u64() - x0])
+    } }
+    (if empty.len() > 2 { "all of it" } else { std.text.join(empty, " and ") }, solid)
+}
+/// Which places of its box on the canvas a picture fills, however it is turned.
+priv fn shape_of(b: Board, p: Photo, r: core.Rect) -> Vec<bool> {
+    let full: Vec<bool> = Vec.filled(GRID * GRID, true)
+    let .Some(i) = b.kit.photos.find_index({ n => n.photo == p }) else { return full }
+    let .Some(back) = b.c.matrix().invert() else { return full }
+    let at = seen(b, r)
+    let out: Vec<bool> = []
+    for y in 0..GRID { for x in 0..GRID {
+        let q = back.map(gfx.Point { x: at.l + at.w() * (x.to_f32() + 0.5) / GRID.to_f32(), y: at.t + at.h() * (y.to_f32() + 0.5) / GRID.to_f32() })
+        let (u, v) = ((q.x - r.l) / r.w(), (q.y - r.t) / r.h())
+        out.push(u >= 0.0 && v >= 0.0 && u < 1.0 && v < 1.0 && b.kit.photos[i].solid[(v * GRID.to_f32()).to_u64() * GRID + (u * GRID.to_f32()).to_u64()])
+    } }
+    out
+}
+/// The last box drawn behind a call to action that could be its button: not a band across the canvas, and not a
+/// panel that has room for more.
+priv fn plate_of(b: Board, label: core.Rect) -> Option<core.Rect> {
+    let found: Option<core.Rect> = .None
+    for p in b.plates {
+        let band = (p.l <= 0.0 && p.r >= b.frame.r) || (p.t <= 0.0 && p.b >= b.frame.b)
+        if !band && p.h() <= label.h() * 6.0 && label.cx() > p.l && label.cx() < p.r && label.cy() > p.t && label.cy() < p.b { found = .Some(p) }
+    }
+    found
+}
+
 /// Adds what is known of a mark, or adds to the one that is open.
 priv fn report(mut b: Board, move m: Mark) -> u64 {
     let at = seen(b, m.box)
@@ -163,11 +317,13 @@ priv fn report(mut b: Board, move m: Mark) -> u64 {
         let old = b.marks[i].clone()
         b.marks[i] = Mark {
             box: old.box.join(at), size: if old.size > 0.0 { std.num.min(old.size, m.size * k) } else { m.size * k }
-            contrast: std.num.min(old.contrast, m.contrast), alpha: std.num.min(old.alpha, m.alpha * b.alpha), cut: std.num.max(old.cut, cut), missing: old.missing || m.missing, ..old
+            contrast: std.num.min(old.contrast, m.contrast), alpha: std.num.min(old.alpha, m.alpha * b.alpha), cut: std.num.max(old.cut, cut), missing: old.missing || m.missing
+            plate: if old.role == .Cta { plate_of(b, old.box.join(at)) ?? old.plate } else { old.plate }, ..old
         }
         return i
     }
-    b.marks.push(Mark { box: at, size: m.size * k, busy: b.joins > 0, alpha: m.alpha * b.alpha, stretch: m.stretch * k, clear: m.clear * k, cut, ..m })
+    let plate = if m.role == .Cta { plate_of(b, at) ?? m.plate } else { m.plate }
+    b.marks.push(Mark { box: at, plate, size: m.size * k, busy: b.joins > 0, alpha: m.alpha * b.alpha, stretch: m.stretch * k, clear: m.clear * k, cut, ..m })
     b.marks.len() - 1
 }
 /// Draws set words and says what they are for.
@@ -189,6 +345,44 @@ pub fn Board.ink_by(mut b: Board, role: Role, s: Block, color: (u64) -> Color) {
     if least <= 0.0 && s.words.len() == 1 { return }
     let mark = report(mut b, Mark { role, text: s.text.clone(), box: s.box, size: s.size, contrast: if measured { worst } else { 0.0 }, alpha: least, missing: s.missing })
     if measured { for (x, y) in spots { b.trail.push(Trail { mark, x, y, was: at_pixel(b, x, y) }) } }
+}
+/// Set words, struck out from word `from` (0 is the first) to the last: what something used to cost. The line
+/// belongs to the words, so they do not count as covered by it.
+pub fn Board.strike(mut b: Board, role: Role, s: Block, from: u64, color: Color, line: Color) {
+    let (marks, first) = (b.marks.len(), b.trail.len())
+    b.ink(role, s, color)
+    let i = if b.open is .Some(n) { n } else { marks }
+    if i >= b.marks.len() || from >= s.words.len() { return }
+    b.marks[i].struck = true
+    for l in 0..s.lines {
+        let r = core.rect(0.0, 0.0, 0.0, 0.0)
+        for n in from..s.words.len() { if s.words[n].line == l { r = r.join(s.words[n].box) } }
+        if !r.is_empty() { b.line(r.l - s.size * 0.08, r.cy(), r.r + s.size * 0.08, r.cy(), s.size * 0.08, line) }
+    }
+    for n in first..b.trail.len() { b.trail[n].was = at_pixel(b, b.trail[n].x, b.trail[n].y) }
+}
+/// A button: the box, and its label in the middle of it. The checker judges both.
+pub fn Board.button(mut b: Board, r: core.Rect, radius: f32, label: Block, color: Color, ink: Color) {
+    let n = b.marks.len()
+    b.fill(r, radius, color)
+    b.ink(.Cta, label.centered(r), ink)
+    let i = if b.open is .Some(o) { o } else { n }
+    if i < b.marks.len() { b.marks[i].plate = seen(b, r) }
+}
+/// A line through `points` from some words to the thing they are about. It has to end on a product, or on a
+/// part claimed as `Detail`; `what` names it for the checker.
+pub fn Board.callout(mut b: Board, points: [(f32, f32)], width: f32, c: Color, what: str) {
+    if points.len() < 2 || b.alpha <= 0.0 { return }
+    let r = core.rect(points[0].0, points[0].1, 0.0, 0.0)
+    for (x, y) in points { r = core.Rect { l: std.num.min(r.l, x), t: std.num.min(r.t, y), r: std.num.max(r.r, x), b: std.num.max(r.b, y) } }
+    // Not a thing of its own, or it would be what it points at.
+    let at = seen(b, r.inset(- width, - width))
+    unsettle(mut b, at, false)
+    pen(mut b, through(points, false), width, c, 0.0, 1.0)
+    settle(mut b, at)
+    let (x, y) = points[points.len() - 1]
+    let q = b.c.matrix().map(gfx.Point { x, y })
+    b.pointers.push(Pointer { what: what.clone(), x: q.x, y: q.y, alpha: b.alpha, busy: b.joins > 0 })
 }
 priv fn at_pixel(b: Board, x: i32, y: i32) -> (u8, u8, u8) { let p = b.c.pixels(x, y, 1, 1); (p[0], p[1], p[2]) }
 /// The contrast between `ink` and what lies along a word's outline now, before it is drawn: the fifth
@@ -231,13 +425,15 @@ pub fn Board.photo(mut b: Board, name: str) -> Photo {
     b.fault("picture", "no picture is called \"$name\"")
     Photo { w: 1.0, h: 1.0, image: gfx.NO_IMAGE }
 }
-/// What a picture is to the ad, and whether it may run off the canvas.
-pub struct As { pub role: Role, pub text: str, pub bleed: bool = false, pub clear: f32 = 0.0 }
+/// What a picture is to the ad. `bleed` lets it run off the canvas, `under` lets words lie on it, as on a seal
+/// or a printed pack; a button may not even then. `check` prints both.
+pub struct As { pub role: Role, pub text: str, pub bleed: bool = false, pub clear: f32 = 0.0, pub under: bool = false }
 /// The whole picture in `r`, which should have its proportions.
 pub fn Board.place(mut b: Board, p: Photo, r: core.Rect, what: As) {
     if b.alpha <= 0.0 { return }
     b.lay_photo(p, r)
-    let _ = report(mut b, Mark { role: what.role, text: what.text.clone(), box: r, size: 0.0, contrast: 21.0, alpha: 1.0, stretch: r.w() / p.w, bleed: what.bleed, clear: what.clear })
+    let solid: Vec<bool> = if b.judge { shape_of(b, p, r) } else { [] }
+    let _ = report(mut b, Mark { solid, under: what.under, role: what.role, text: what.text.clone(), box: r, size: 0.0, contrast: 21.0, alpha: 1.0, stretch: r.w() / p.w, bleed: what.bleed, clear: what.clear })
 }
 /// A picture nobody has to judge.
 pub fn Board.lay_photo(mut b: Board, p: Photo, r: core.Rect) {
@@ -254,9 +450,12 @@ pub fn Board.cover(mut b: Board, p: Photo, r: core.Rect, x: f32, y: f32) {
 
 // Shapes
 
-pub fn Board.fill(mut b: Board, r: core.Rect, radius: f32, c: Color) { b.c.draw_round_rect(raw(r), radius, Board.solid(c), b.kit.st) }
+pub fn Board.fill(mut b: Board, r: core.Rect, radius: f32, c: Color) {
+    paint_box(mut b, r, radius, c.a >= 1.0, Board.solid(c))
+}
 /// A line of `width` just inside the edge of `r`.
 pub fn Board.edge(mut b: Board, r: core.Rect, radius: f32, width: f32, c: Color) {
+    b.plates.push(seen(b, r))
     b.c.draw_round_rect(raw(r.inset(width * 0.5, width * 0.5)), std.num.max(0.0, radius - width * 0.5), gfx.Paint.stroke(c.raw(), width), b.kit.st)
 }
 pub fn Board.line(mut b: Board, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, c: Color) {
@@ -264,24 +463,41 @@ pub fn Board.line(mut b: Board, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, 
 }
 pub fn Board.disc(mut b: Board, x: f32, y: f32, radius: f32, c: Color) { b.c.draw_circle(x, y, radius, Board.solid(c), b.kit.st) }
 /// An oval as soft as `soft`, darkening or lighting what lies under it.
-pub fn Board.pool(mut b: Board, r: core.Rect, soft: f32, c: Color, how: Mix) { b.c.draw_oval(raw(r), gfx.Paint { blur: soft, blend: how.raw(), ..Board.solid(c) }, b.kit.st) }
+pub fn Board.pool(mut b: Board, r: core.Rect, soft: f32, c: Color, how: Mix) {
+    let at = seen(b, r.inset(- soft * 3.0, - soft * 3.0))
+    unsettle(mut b, at, false)
+    b.c.draw_oval(raw(r), gfx.Paint { blur: soft, blend: how.raw(), ..Board.solid(c) }, b.kit.st)
+    settle(mut b, at)
+}
 /// The soft shadow of a box.
-pub fn Board.shadow(mut b: Board, r: core.Rect, radius: f32, soft: f32, c: Color) { b.c.draw_round_rect(raw(r), radius, gfx.Paint { blur: soft, ..Board.solid(c) }, b.kit.st) }
+pub fn Board.shadow(mut b: Board, r: core.Rect, radius: f32, soft: f32, c: Color) {
+    let at = seen(b, r.inset(- soft * 3.0, - soft * 3.0))
+    unsettle(mut b, at, false)
+    b.c.draw_round_rect(raw(r), radius, gfx.Paint { blur: soft, ..Board.solid(c) }, b.kit.st)
+    settle(mut b, at)
+}
 /// From one colour to another along the line `x0, y0` to `x1, y1`, given as fractions of `r`.
 pub fn Board.wash(mut b: Board, r: core.Rect, radius: f32, from: Color, to: Color, x0: f32, y0: f32, x1: f32, y1: f32) {
     let s = gfx.Shader.linear(r.l + r.w() * x0, r.t + r.h() * y0, r.l + r.w() * x1, r.t + r.h() * y1, gfx.Stops { colors: [from.raw(), to.raw()], space: gfx.IN_OKLAB })
-    b.c.draw_round_rect(raw(r), radius, gfx.Paint { shader: s, dither: 1, ..gfx.Paint.fill(gfx.WHITE) }, b.kit.st)
+    paint_box(mut b, r, radius, from.a >= 1.0 && to.a >= 1.0, gfx.Paint { shader: s, dither: 1, ..gfx.Paint.fill(gfx.WHITE) })
 }
 /// Light on a ground: `lit` at the point `x, y` of `r`, `deep` a `reach` away.
 pub fn Board.ground(mut b: Board, r: core.Rect, lit: Color, deep: Color, x: f32, y: f32, reach: f32) {
     let (cx, cy) = (r.l + r.w() * x, r.t + r.h() * y)
     let s = gfx.Shader.radial(cx, cy, reach, cx, cy, 0.0, gfx.Stops { colors: [lit.raw(), deep.raw()], space: gfx.IN_OKLAB })
+    let at = seen(b, r)
+    let ground = is_ground(b, at)
+    if ground { unsettle(mut b, at, lit.a >= 1.0 && deep.a >= 1.0) }
     b.c.draw_rect(raw(r), gfx.Paint { shader: s, dither: 1, ..gfx.Paint.fill(gfx.WHITE) }, b.kit.st)
+    if ground { settle(mut b, at) }
 }
 /// The grain of film over everything so far, the same in every frame. 0.1 is felt, 0.3 is seen.
 pub fn Board.grain(mut b: Board, amount: f32) {
     let s = gfx.Shader.image(b.kit.speck, gfx.TILE_REPEAT, gfx.TILE_REPEAT, gfx.LINEAR, gfx.IDENTITY)
+    let at = seen(b, b.frame)
+    unsettle(mut b, at, false)
     b.c.draw_rect(raw(b.frame), gfx.Paint { shader: s, blend: gfx.SOFT_LIGHT, ..gfx.Paint.alpha(amount) }, b.kit.st)
+    settle(mut b, at)
 }
 /// SVG path data, drawn in the `w` by `h` box it was made in and fitted to `r`. `width` above 0 strokes it.
 pub fn Board.path(mut b: Board, d: str, w: f32, h: f32, r: core.Rect, width: f32, c: Color) {
@@ -337,9 +553,13 @@ priv fn pen(mut b: Board, p: gfx.Path, width: f32, c: Color, from: f32, to: f32)
     }
     b.c.draw_path(p, paint, b.kit.st)
 }
-/// Says that a drawn mark, such as a logo, stands in `r`.
+/// Says that a mark drawn just before, such as a logo, stands in `r`. The checker looks whether something does:
+/// each half of `r` needs more in it than ground, light and shadow.
 pub fn Board.claim(mut b: Board, r: core.Rect, what: As) {
-    if b.alpha > 0.0 { let _ = report(mut b, Mark { role: what.role, text: what.text.clone(), box: r, size: 0.0, contrast: 21.0, alpha: 1.0, bleed: what.bleed, clear: what.clear }) }
+    if b.alpha <= 0.0 { return }
+    let (hollow, solid) = look_at(b, seen(b, r))
+    let n = report(mut b, Mark { claimed: true, solid: if b.judge { solid } else { [] }, under: what.under, role: what.role, text: what.text.clone(), box: r, size: 0.0, contrast: 21.0, alpha: 1.0, bleed: what.bleed, clear: what.clear })
+    if hollow != "" { b.marks[n].hollow = hollow }
 }
 
 // Groups

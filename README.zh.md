@@ -146,7 +146,7 @@ Bloody Ads 不会把你的文件发到任何地方，但你的 AI 应用会读�
 ./bloody-ads list
 ./bloody-ads contact night_train      # 所有画幅拼成一张图，存到 out/night_train/
 ./bloody-ads story small_hours        # 逐个场景查看一支短片
-./bloody-ads render sundown           # 输出 PNG 和 H.264 MP4；这支较长，要等几分钟
+./bloody-ads render sundown           # 先检查，再输出 PNG 和 H.264 MP4；这支较长，要等几分钟
 ./bloody-ads init my_ad               # 新建空白静态广告，各个角色已就位
 ./bloody-ads init my_film --film      # 新建空白短片，共三个场景
 ```
@@ -186,7 +186,11 @@ fn score(_: Ad, _c: core.Controls, mut m: sound.Mix) {
 ./bloody-ads probe        # 看 ffprobe 对这些 MP4 怎么说
 ```
 
-`./bloody-ads rules` 会列出检查器的各项要求：安全区、对比度、在 390 px 宽的信息流里的字号、阅读时间、闪烁、开场与片尾、响度等等。它能证明没有东西做坏，但判断不了创意好不好，所以总览图还是要亲眼看一看。
+`./bloody-ads rules` 会列出检查器的各项要求：安全区、对比度、在 390 px 宽的信息流里的字号、压在产品上的按钮和文字、指向空处的标注线、阅读时间、闪烁、开场与片尾、响度等等。它能证明它量得到的地方没有做坏，但判断不了创意好不好，所以总览图还是要亲眼看一看。
+
+- **`render` 会先跑 `check`**，没通过的广告什么文件都不会输出。`render --no-check` 会照样画出来，只用来排查问题。
+- **广告给自己开的豁免一律会列出来**：标为 `Detail` 的文字、有意超出画面的图片、用 `claim` 声明的区域。声明的区域还会对照实际像素检查，里面是空的就不通过。
+- **9:16 为每个平台都准备了画布**：`9x16-meta`（Stories 和 Reels）、`9x16-tiktok` 和 `9x16-shorts`。单写 `9x16` 则同时避开所有平台，留给文字的空间也最小。可以在广告里列出想要的画布，也可以直接指定：`./bloody-ads contact night_train --format 9x16-meta`。
 
 ### 项目结构
 
@@ -207,7 +211,8 @@ fn score(_: Ad, _c: core.Controls, mut m: sound.Mix) {
 
 - 仅在搭载 Apple 芯片的 macOS 上测试过。编译器版本固定在 `scripts/BLOOD_SHA` 中，安装包的校验和写在 `scripts/setup` 里。其中也有 Linux 的安装包，但还没试过。
 - “字节完全相同”指的是在同一台机器上、用同一个 ffmpeg。换一个 x264 构建版本，同样的画面编码出来可能不同。
-- 9:16 的安全区，取的是他人公布的 Reels、TikTok 和 Shorts 数据中最严格的边界。这些都不是我们实测的，平台也会变；来源见 [`src/core/format.blood`](src/core/format.blood)。
+- 9:16 的各个安全区，用的是他人公布的 Reels、TikTok 和 Shorts 数据；单写 `9x16` 时，取三者中最严格的边界。这些都不是我们实测的，平台也会变；来源见 [`src/core/format.blood`](src/core/format.blood)。
+- 检查器不懂文字的意思：优惠数字对不上，或者漏了声明，它都不会发现。
 - 它只画二维画面。想要路径追踪渲染的影片，请用 Bloodshot 制作，再把画面帧作为图片导入。
 - 不带文字转语音。请在别处录制或生成人声，再指定文件名。
 - Blood 还很年轻，这个项目也是。以后难免会有变动。

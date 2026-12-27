@@ -92,12 +92,11 @@ priv fn stand(mut b: board.Board, p: board.Photo, x: f32, foot: f32, up: f32, w:
 priv fn words(mut b: board.Board, ink: board.Color, cup: core.Rect, next: f32, over: f32, turn: core.Span) {
     let s = b.safe
     let brand = b.set(board.Type { face: "name", track: -0.02 }, "Kilnby", 58.0, s)
-    b.ink(.Brand, brand, ink)
 
     // Prices stand over the cups, or between them where the canvas is low.
     let low = b.is(.Square) || b.is(.Wide)
     let size = b.pick(core.Per { tall: 104.0, portrait: 102.0, square: 102.0 })
-    let head = core.Rect { t: brand.box.b + 72.0, b: if low { cup.t - 44.0 } else { cup.t - size - 88.0 }, ..s }
+    let head = core.Rect { t: brand.box.b + 88.0, b: if low { cup.t - 44.0 } else { cup.t - size - 88.0 }, ..s }
     let (first, second) = (b.say("first"), b.say("second"))
     let set = b.fit(show(84.0), "$first $second", head, if b.is(.Tall) { 3 } else { 2 }, 230.0)
     let n = core.words_in(first)
@@ -117,9 +116,9 @@ priv fn words(mut b: board.Board, ink: board.Color, cup: core.Rect, next: f32, o
     b.group(board.Pose { alpha: came, y: (1.0 - came) * 40.0 }) { mut b => b.ink(.Headline, pair, ink) }
 
     let label = b.set(board.Type { face: "show", wght: 700.0, wdth: 90.0, opsz: 24.0, track: -0.01 }, b.say("cta"), 44.0, s)
-    let pill = core.rect(s.r - label.box.w() - 72.0, s.t - 22.0, label.box.w() + 72.0, 88.0)
-    b.fill(pill, 44.0, ink)
-    b.ink(.Cta, label.centered(pill), board.hex(0xffffff))
+    let pill = core.rect(s.r - label.box.w() - 72.0, s.t, label.box.w() + 72.0, 88.0)
+    b.button(pill, 44.0, label, ink, board.hex(0xffffff))
+    b.ink(.Brand, brand.moved(0.0, pill.cy() - brand.box.cy()), ink)
 
     // The second price is set at half the size of the first.
     let quiet = 1.0 - core.clamp01(over * 3.0)
@@ -129,8 +128,8 @@ priv fn words(mut b: board.Board, ink: board.Color, cup: core.Rect, next: f32, o
     let clear = cup.b - cup.w() * 0.24
     b.group(board.Pose { alpha: quiet }) { mut b =>
         let set = core.span(0.27, 0.5).eased(b.t, .Out)
-        b.group(board.Pose { alpha: set, y: (1.0 - set) * -24.0 }) { mut b => b.ink(.Support, if low { full.moved(cup.r + 14.0 - full.box.l, clear - full.box.b) } else { full.moved(cup.cx() - full.box.cx(), cup.t - 36.0 - full.box.b) }, ink) }
+        b.group(board.Pose { alpha: set, y: (1.0 - set) * -24.0 }) { mut b => b.ink(.Price, if low { full.moved(cup.r + 14.0 - full.box.l, clear - full.box.b) } else { full.moved(cup.cx() - full.box.cx(), cup.t - 36.0 - full.box.b) }, ink) }
         let k = turn.after(1, 0.2).eased(b.t, .Back)
-        b.group(board.Pose { alpha: core.clamp01(k * 2.0) }) { mut b => b.ink(.Support, if low { half.moved(next - 14.0 - half.box.r, clear - half.box.b) } else { half.moved(s.r - half.box.r, cup.t - 36.0 - half.box.b) }, ink) }
+        b.group(board.Pose { alpha: core.clamp01(k * 2.0) }) { mut b => b.ink(.Price, if low { half.moved(next - 14.0 - half.box.r, clear - half.box.b) } else { half.moved(s.r - half.box.r, cup.t - 36.0 - half.box.b) }, ink) }
     }
 }

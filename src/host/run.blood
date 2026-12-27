@@ -1,17 +1,18 @@
 /// The commands of an ad.
 namespace host
 
-priv struct Asked { cmd: str, sets: Vec<(str, str)>, take: str, save: str, format: str, at: f32, feed: bool, ui: bool, json: bool, stills: bool, mute: bool, crop: str, out: str }
+priv struct Asked { cmd: str, sets: Vec<(str, str)>, take: str, save: str, format: str, at: f32, feed: bool, ui: bool, json: bool, stills: bool, mute: bool, unjudged: bool, crop: str, out: str }
 priv fn usage(ad: str) -> str {
     "bloody-ads <command> $ad [--set name=\"value\"]... [--take name]
 
-  check    [--json]                        judge every canvas, the film and its sound
+  check    [--json] [--format 9x16-meta]   judge every canvas, the film and its sound; lists every exemption too
   contact                                  every canvas on one sheet
   shot     [--format 9x16] [--feed] [--ui] [--at 1.5] [--crop x,y,w,h]
   strip    [--format 9x16]                 the film at a glance, evenly spaced
   story    [--format 9x16]                 the film scene by scene: how each comes in, how it stands
   sound                                    the soundtrack as a WAV, with its loudness
-  render   [--format 9x16] [--stills] [--mute]   final PNGs and MP4s, with their hashes; does not judge, `check` does
+  render   [--format 9x16] [--stills] [--mute]   check, then final PNGs and MP4s with their hashes; writes nothing if check fails
+           [--no-check]                    render what check would refuse, to look into it; not for anything you ship
   verify                                   check, then draw and encode everything twice and compare
   probe                                    what ffprobe says about the MP4s in out/
   proof                                    contact, feed, strip and story of every canvas
@@ -19,11 +20,13 @@ priv fn usage(ad: str) -> str {
   save <take>                              keep the values of --take and --set as a new take
 
   --format all   every canvas the ad lists
+  --format name  one canvas, whether the ad lists it or not: ${std.text.join([f.name.clone() for f in core.formats()], ", ")}
+                 9x16 keeps clear of every platform at once; 9x16-meta, 9x16-tiktok, 9x16-shorts of that one only
   --out dir      where files go (out/$ad)
 "
 }
 priv fn ask(args: Vec<str>) -> Asked fails { Stop } {
-    let a = Asked { cmd: "", sets: [], take: "", save: "", format: "", at: -1.0, feed: false, ui: false, json: false, stills: false, mute: false, crop: "", out: "" }
+    let a = Asked { cmd: "", sets: [], take: "", save: "", format: "", at: -1.0, feed: false, ui: false, json: false, stills: false, mute: false, unjudged: false, crop: "", out: "" }
     let i: u64 = 0
     while i < args.len() {
         let x = args[i].clone()
@@ -33,6 +36,7 @@ priv fn ask(args: Vec<str>) -> Asked fails { Stop } {
         if x == "--json" { a.json = true; continue }
         if x == "--stills" { a.stills = true; continue }
         if x == "--mute" { a.mute = true; continue }
+        if x == "--no-check" { a.unjudged = true; continue }
         if !x.starts_with("--") {
             if a.cmd == "" { a.cmd = x } else if a.cmd == "save" && a.save == "" { a.save = x } else { fail Stop { detail: "one command at a time: \"$x\" is one too many" } }
             continue
@@ -48,6 +52,7 @@ priv fn ask(args: Vec<str>) -> Asked fails { Stop } {
             if !(a.at >= 0.0 && a.at < 100_000.0) { fail Stop { detail: "--at wants seconds from 0 on, got \"$v\"" } }
         } else { fail Stop { detail: "unknown option $x" } }
     }
+    if a.unjudged && a.cmd != "render" { fail Stop { detail: "--no-check is for render only" } }
     for name in [a.take.clone(), a.save.clone()] {
         if !std.bytes.of_str(name).all({ c => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' }) { fail Stop { detail: "a take is called by letters, figures, _ and -, not \"$name\"" } }
     }
@@ -118,15 +123,21 @@ priv fn go<A: board.Art + std.Shareable>(art: A, ad: board.Ad, args: Vec<str>) -
         for x in c.items { if own.get(x.name) != .Some(x.value.clone()) { text = "$text${x.name}=${x.value.replace("\n", "\\n")}\n" } }
         if text == "" { fail Stop { detail: "nothing to save: no value differs from the ad's own; use --set or --take" } }
         if there(path) && a.take != a.save { fail Stop { detail: "$path is there already; to change it, save with --take ${a.save}" } }
-        if !judge(art, ad, c, stuff, false)? { return false }
+        if !judge(art, ad, c, stuff, shapes(ad, "")?, false)? { return false }
         make_dir("ads/${ad.name}/takes")?
         write(path, text)?
         say("saved $path")
         return true
     }
-    if a.cmd == "check" { return judge(art, ad, c, stuff, a.json)? }
-    let team = workers(stuff)?
+    if a.cmd == "check" { return judge(art, ad, c, stuff, shapes(ad, a.format)?, a.json)? }
     let shots = shapes(ad, a.format)?
+    if a.cmd == "render" {
+        if a.unjudged { say("NOT CHECKED: --no-check was given; do not ship these files") } else if !judge(art, ad, c, stuff, shots, false)? {
+            say("not rendered: mend ${ad.name} first. Nothing was written; what may lie in $dir is from an earlier render. --no-check renders anyway, to look into the fault")
+            return false
+        }
+    }
+    let team = workers(stuff)?
     make_dir(dir)?
     let began = std.sys.Clock.now()
     let stem = "$dir/${ad.name}${if a.take == "" { "" } else { "-${a.take}" }}"
@@ -201,7 +212,7 @@ priv fn go<A: board.Art + std.Shareable>(art: A, ad: board.Ad, args: Vec<str>) -
         return calm
     }
     if a.cmd == "verify" {
-        if !judge(art, ad, c, stuff, false)? { return false }
+        if !judge(art, ad, c, stuff, shots, false)? { return false }
         return proved(art, ad, c, stuff, shots, a.mute, dir, stem)?
     }
     fail Stop { detail: "unknown command \"${a.cmd}\"\n\n${usage(ad.name)}" }
@@ -284,13 +295,13 @@ priv fn cropped(s: board.Shot, what: str) -> board.Shot fails { Stop } {
     board.Shot { w: w.to_u32(), h: h.to_u32(), rgba: px, marks: [], faults: [], frame: s.frame, safe: s.safe }
 }
 
-priv struct Job { format: core.Format, kit: board.Kit, found: Vec<check.Finding>, size: u64 }
-priv fn judge<A: board.Art + std.Shareable>(art: A, ad: board.Ad, c: core.Controls, stuff: Stuff, json: bool) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { Stop } {
+priv struct Job { format: core.Format, kit: board.Kit, found: check.Report, size: u64 }
+priv fn judge<A: board.Art + std.Shareable>(art: A, ad: board.Ad, c: core.Controls, stuff: Stuff, shots: Vec<core.Format>, json: bool) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { Stop } {
     let began = std.sys.Clock.now()
     let jobs: Vec<Job> = []
-    for f in shapes(ad, "")? {
+    for f in shots {
         let kit = try { kit_of(stuff)? } catch { board.Error { detail } => fail Stop { detail } }
-        jobs.push(Job { format: f.clone(), kit: move kit, found: [], size: 0 })
+        jobs.push(Job { format: f.clone(), kit: move kit, found: check.Report { findings: [], exempt: [] }, size: 0 })
     }
     let t = ad.poster()
     std.tasks.par_for_chunks_mut(mut jobs[..], 1) { _, mut chunk =>
@@ -304,18 +315,40 @@ priv fn judge<A: board.Art + std.Shareable>(art: A, ad: board.Ad, c: core.Contro
         all = check.listen(h.mix, h.master)
     }
     for j in jobs {
-        for x in j.found { all.push(x.clone()) }
+        for x in j.found.findings { all.push(x.clone()) }
         if j.size > 5_000_000 { all.push(check.Finding { rule: "file-size", format: j.format.name.clone(), t, on: "still", measured: "${j.size / 1000} kB", limit: "5000 kB", fix: "Use less grain, or a calmer picture." }) }
     }
     if json {
         let rows = [json_of(x) for x in all]
-        say("{\"ad\":${quoted(ad.name)},\"ok\":${all.is_empty()},\"findings\":[${std.text.join(rows, ",")}]}")
+        let spared: Vec<str> = []
+        for j in jobs { for x in j.found.exempt { spared.push("{\"kind\":${quoted(x.kind)},\"format\":${quoted(x.format)},\"on\":${quoted(x.on)},\"says\":${quoted(x.says)},\"measured\":${quoted(x.measured)}}") } }
+        say("{\"ad\":${quoted(ad.name)},\"ok\":${all.is_empty()},\"findings\":[${std.text.join(rows, ",")}],\"exempt\":[${std.text.join(spared, ",")}]}")
         return all.is_empty()
     }
+    let spared: Vec<check.Exempt> = []
+    for j in jobs { for x in j.found.exempt { spared.push(x.clone()) } }
+    for line in excuses(ad.name, spared) { say(line) }
     for x in all { say("${x.rule}  ${x.format} at ${x.t} s: ${x.on}\n    ${if x.measured == "" { "" } else { "${x.measured}; asked: ${x.limit}. " }}${x.fix}") }
     let names = std.text.join([j.format.name.clone() for j in jobs], ", ")
     say(if all.is_empty() { "ok: ${ad.name} passes on $names  ${ms(began)}" } else { "${all.len()} to mend in ${ad.name} ($names)  ${ms(began)}" })
     all.is_empty()
+}
+/// The exemptions of an ad by kind, each mark once with the canvases it is on.
+priv fn excuses(ad: str, all: Vec<check.Exempt>) -> Vec<str> {
+    let out: Vec<str> = []
+    let kinds: Vec<str> = []
+    for x in all { if !kinds.contains(x.kind) { kinds.push(x.kind.clone()) } }
+    for kind in kinds {
+        let on: Vec<(str, str)> = []
+        for x in all {
+            if x.kind != kind { continue }
+            if on.is_empty() { out.push("exempt  $ad: $kind (${x.says})") }
+            let at = if x.measured == "" { x.format.clone() } else { "${x.format} ${x.measured}" }
+            if on.find_index({ y => y.0 == x.on }) is .Some(i) { on[i].1 = "${on[i].1}, $at" } else { on.push((x.on.clone(), at)) }
+        }
+        for (name, at) in on { out.push("    ${name.replace("\n", " / ")}  $at") }
+    }
+    out
 }
 priv fn quoted(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")}\"" }
 priv fn json_of(x: check.Finding) -> str {
@@ -325,6 +358,8 @@ priv fn json_of(x: check.Finding) -> str {
 /// Two runs from nothing, each with its own fonts, pictures and caches, and what lies on disk.
 priv fn proved<A: board.Art + std.Shareable>(art: A, ad: board.Ad, c: core.Controls, stuff: Stuff, shots: Vec<core.Format>, mute: bool, dir: str, stem: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { Stop } {
     let same = true
+    // Whether what lies on disk is what the ad draws now, which is another question.
+    let fresh = true
     let film = 0u64
     let calm = true
     let wavs: Vec<Vec<u8>> = []
@@ -360,11 +395,12 @@ priv fn proved<A: board.Art + std.Shareable>(art: A, ad: board.Ad, c: core.Contr
         if there("$stem-${f.name}.png") {
             kept = hash_of(read("$stem-${f.name}.png")?) == runs[0].0
             if there("$stem-${f.name}.mp4") { kept = kept && hash_of(read("$stem-${f.name}.mp4")?) == runs[0].2 }
-            disk = if kept { "the files of the last render are the same too" } else { "the files on disk are NOT the same: render again" }
+            disk = if kept { "the files of the last render are the same too" } else { "the files on disk are NOT these: render again" }
         }
-        same = same && ok && kept
+        same = same && ok
+        fresh = fresh && kept
         say("${if ok { "same" } else { "DIFFERENT" }}  ${f.name}: still ${runs[0].0[0..12]}, ${runs[0].1.len()} frames ($off differ), film ${if runs[0].2 == "" { "none" } else { runs[0].2[0..12] }}; $disk  ${ms(began)}")
     }
-    say(if same { "ok: ${ad.name} is byte for byte the same in two runs ($film frames)" } else { "${ad.name} is not the same twice" })
-    same && calm
+    say(if !same { "${ad.name} is not the same twice: two fresh runs differ from each other" } else if !fresh { "${ad.name} draws the same twice, but the files in $dir are something else: changed since, or from an older render. Render again" } else { "ok: ${ad.name} is byte for byte the same in two runs ($film frames)" })
+    same && fresh && calm
 }

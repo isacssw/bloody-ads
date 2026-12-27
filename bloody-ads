@@ -26,13 +26,18 @@ Looking, one ad at a time:
   sound <ad>            the soundtrack as a WAV
 
 Proving and shipping, one ad or, with none named, all of them:
-  check [ad]            types, then every canvas, the film and its sound against the rules (--json for one)
-  render [ad]           PNGs and H.264 MP4s in out/<ad>/, judged or not
+  check [ad]            types, then every canvas, the film and its sound against the rules (--json for one);
+                        also lists what the ad exempts itself from
+  render [ad]           check, then PNGs and H.264 MP4s in out/<ad>/; what fails is not rendered
+                        (--no-check renders it anyway, to look into a fault, never to ship)
   verify [ad]           check, then everything twice: the same bytes, or it fails
   probe [ad]            what ffprobe says about the rendered MP4s
   proof [ad]            all the sheets for a review
   test                  the tests of every package, vendored ones included
   lint                  Blood's linter over the engine and the ads
+
+9:16 has a canvas for each platform: 9x16-meta (Stories and Reels), 9x16-tiktok and 9x16-shorts. Plain 9x16 keeps
+clear of all of them at once, and has the least room. List them in the ad, or ask for one with --format.
 
 Copy, prices and colours need no compiling: params <ad>, --set name="value", save <take>, --take <take>.
 help <ad> lists every option.

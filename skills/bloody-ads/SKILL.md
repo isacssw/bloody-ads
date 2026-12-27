@@ -29,11 +29,11 @@ is a before and an after (10 to 90 s, best at 15 to 30).
 ./bloody-ads contact <ad>              every canvas on one sheet: look at it
 ./bloody-ads strip <ad>                a film at a glance: look at it
 ./bloody-ads story <ad> --format all   every scene, coming in and standing: look at it
-./bloody-ads check <ad>                what a machine can tell
+./bloody-ads check <ad>                what a machine can tell, and what the ad exempts itself from
 ./bloody-ads shot <ad> --feed --ui     as a phone shows it, with a platform's buttons over it
 ./bloody-ads shot <ad> --format 4x5 --at 2.4 --crop 0,600,540,400      one place, close up
 ./bloody-ads sound <ad>                the soundtrack as a WAV, with its loudness
-./bloody-ads render <ad>               PNGs and MP4s in out/<ad>/
+./bloody-ads render <ad>               check, then PNGs and MP4s in out/<ad>/
 ./bloody-ads verify <ad>               check, and the same bytes twice
 ```
 
@@ -42,7 +42,11 @@ A build takes seconds and most sheets less than one, so look often.
 
 Copy, prices and colours are controls: `./bloody-ads params <ad>`, then `--set headline="..."` works with every
 command without compiling. `save <ad> <take> --set ...` keeps a variant in `ads/<ad>/takes/`; `--take <take>` uses it.
-`render` does not judge: run `check` before you hand anything over.
+`render` checks first and writes nothing for an ad that fails. `--no-check` is for looking into a fault; never hand
+over what it made.
+
+Read the `exempt` lines of `check` as closely as its findings. Each is a rule that the ad switched off by its own word:
+`.Detail`, `bleed`, `under`, a `claim`, a struck price, a brand on a product. Every one needs a reason you can say aloud.
 
 ## Writing one
 
@@ -52,11 +56,16 @@ technique, never their layout.
 
 - Lay words out in `b.safe`. Pictures may use all of `b.frame`. At 9:16 the lower 672 px belong to the
   platform: put the product there, never words.
+- Ask where a 9:16 ad will run. For one platform list `9x16-meta` (Stories and Reels), `9x16-tiktok` or `9x16-shorts`;
+  the words get the room that platform leaves. Plain `9x16` runs anywhere and has the least room.
 - Order of code is order of importance: place what leads, read its `box`, give the rest what remains.
 - Let each shape have its own composition. `b.pick(core.Per { tall, portrait, square, wide })` gives one decision
   four answers; when one layout does not suit a shape, branch on `b.is(.Tall)`.
-- Say what every text is for: `.Headline`, `.Support`, `.Cta`, `.Brand`, `.Legal`. `.Detail` is only for
+- Say what every text is for: `.Headline`, `.Support`, `.Price`, `.Cta`, `.Brand`, `.Legal`. `.Detail` is only for
   lettering inside a picture, such as a recreated screen. Do not call copy a detail to silence the checker.
+- A price is a `.Price`, however large. What it used to cost is struck out with `b.strike`, not with a line of your own.
+- Draw a button with `b.button` and a pointer with `b.callout`, so that the box and the end of the line are judged too.
+  Keep both words and buttons off the product.
 - One face with a strong voice, two at most. Tighten large type (`track: -0.03` or so), lead it at 0.9 to 1.1.
 - Dim words with `board.blend` towards the ground, not with alpha: contrast is measured on the result.
 - A price or a date appears once in the code, as a control.

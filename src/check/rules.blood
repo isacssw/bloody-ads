@@ -11,18 +11,38 @@ pub struct Finding {
     pub fix: str
 }
 
+/// Something the ad says about itself that switches a rule off, or that the checker takes its word for.
+/// Never an error; always shown.
+pub struct Exempt {
+    /// detail, bleed, under, claim, struck or brand.
+    pub kind: str
+    pub format: str
+    pub on: str
+    /// What it lets pass.
+    pub says: str
+    /// How small its letters are in the feed, where it has any.
+    pub measured: str
+}
+/// What one canvas gave.
+pub struct Report { pub findings: Vec<Finding>, pub exempt: Vec<Exempt> }
+
 /// Every rule and what it asks, for `bloody-ads rules` and the skill.
 pub fn rules() -> Vec<(str, str)> {
     [
-        ("safe-zone", "Words and logos stay inside the margins that platforms draw over.")
+        ("safe-zone", "Words, logos and buttons, box and all, stay inside the margins that platforms draw over.")
         ("overlap", "No two texts share a place, and no words run over a logo.")
+        ("on-product", "No words lie on a product unless it says `under: true`, and no button ever does. A brand may.")
+        ("button", "A button is large enough for its label.")
+        ("callout", "A callout ends on a product, or on a part claimed as `Detail`.")
+        ("claim", "Something is drawn in every half of a claimed place.")
+        ("price", "A price is at most 4 words.")
         ("contrast", "Words reach 4.5 against what lies behind them, 3.0 when they are large (24 px in a 390 px feed).")
-        ("feed-size", "In a 390 px wide feed a headline is at least 20 px, support and the call to action 11, small print 7.")
-        ("hierarchy", "The headline is at least 1.6 times the size of any support.")
-        ("word-budget", "Headline, support and call to action together stay within 32 words.")
+        ("feed-size", "In a 390 px wide feed a headline is at least 20 px, support, a price and the call to action 11, small print 7.")
+        ("hierarchy", "The headline is at least 1.6 times the size of any support. A price may be any size.")
+        ("word-budget", "Headline, support, prices and call to action together stay within 32 words.")
         ("clipped-subject", "A picture that matters stays on the canvas, unless the ad says it is meant to run off.")
         ("clipped-text", "No words are cut off by a clip.")
-        ("covered", "Nothing is painted over words.")
+        ("covered", "Nothing is painted over words. The line through a price struck out with `strike` is part of it.")
         ("clear-space", "Nothing enters the room a logo asks for.")
         ("missing-glyph", "The font has every letter of the copy.")
         ("upscaled", "No picture is drawn larger than its file.")
@@ -57,23 +77,29 @@ fn Told.say(mut o: Told, rule: str, t: f32, on: str, measured: str, limit: str, 
 
 priv fn name_of(m: board.Mark) -> str { "${m.role} \"${m.text}\"" }
 priv fn is_words(m: board.Mark) -> bool { m.size > 0.0 }
-priv fn must_read(r: board.Role) -> bool { r == .Headline || r == .Support || r == .Cta || r == .Legal }
+priv fn must_read(r: board.Role) -> bool { r == .Headline || r == .Support || r == .Price || r == .Cta || r == .Legal }
 priv fn tenth(x: f32) -> str { "${std.f32.round(x * 10.0) / 10.0}" }
+/// A number that fell short of `limit`, never rounded up to it.
+priv fn short(x: f32, limit: f32) -> str {
+    if std.f32.round(x * 10.0) < std.f32.round(limit * 10.0) { return tenth(x) }
+    "${std.f32.floor(x * 100.0) / 100.0}"
+}
+priv fn far_apart(a: core.Rect, b: core.Rect) -> f32 { std.num.max(std.num.max(std.f32.abs(a.l - b.l), std.f32.abs(a.t - b.t)), std.num.max(std.f32.abs(a.r - b.r), std.f32.abs(a.b - b.b))) }
 /// The same mark a frame later.
 priv fn later(m: board.Mark, next: board.Shot) -> Option<u64> { next.marks.find_index({ n => n.role == m.role && n.text == m.text }) }
 /// How far it goes in one frame, and whether it is fading or being uncovered.
 priv fn drift(m: board.Mark, next: board.Shot) -> (f32, bool) {
     let .Some(i) = later(m, next) else { return (1.0e6, true) }
-    let n = next.marks[i].box
-    let far = std.num.max(std.num.max(std.f32.abs(n.l - m.box.l), std.f32.abs(n.t - m.box.t)), std.num.max(std.f32.abs(n.r - m.box.r), std.f32.abs(n.b - m.box.b)))
+    let far = std.num.max(far_apart(next.marks[i].box, m.box), far_apart(next.marks[i].plate, m.plate))
     (far, std.f32.abs(next.marks[i].alpha - m.alpha) > 0.001 || std.f32.abs(next.marks[i].cut - m.cut) > 0.4)
 }
 priv fn at_rest(m: board.Mark, next: board.Shot) -> bool { let (far, fading) = drift(m, next); !m.busy && far < 0.4 && !fading }
 
 /// Draws `ad` on one canvas, at its poster and four times a second, and judges it.
-pub fn review<A: board.Art>(art: A, ad: board.Ad, controls: core.Controls, f: core.Format, mut kit: board.Kit) -> Vec<Finding> {
+pub fn review<A: board.Art>(art: A, ad: board.Ad, controls: core.Controls, f: core.Format, mut kit: board.Kit) -> Report {
     let o = Told { format: f.name.clone(), w: f.w.to_f32(), all: [] }
     for x in controls.faults { o.say("control", 0.0, x, "", "", "Give the control a first value within its own bounds.") }
+    let seen: Vec<Pass> = []
     let runs_for = ad.runs()
     let step: f32 = if runs_for is .Some(m) { 1.0 / m.fps.to_f32() } else { 0.0 }
     let still = look(art, controls, f, ad.poster(), step, mut kit)
@@ -84,6 +110,7 @@ pub fn review<A: board.Art>(art: A, ad: board.Ad, controls: core.Controls, f: co
     }
     frame(mut o, still)
     whole(mut o, still)
+    excused(mut seen, still, o.w)
     if runs_for is .Some(m) {
         let runs: Vec<Run> = []
         let hooked = false
@@ -93,6 +120,7 @@ pub fn review<A: board.Art>(art: A, ad: board.Ad, controls: core.Controls, f: co
             if t + step >= m.seconds { break }
             let s = look(art, controls, f, t, step, mut kit)
             frame(mut o, s)
+            excused(mut seen, s, o.w)
             if ad.film is .Some(_) && t >= m.seconds - 1.5 { last(mut o, s) }
             if t <= 0.5 && s.now.marks.any({ x => x.alpha >= 0.9 }) { hooked = true }
             read(mut runs, s)
@@ -104,12 +132,45 @@ pub fn review<A: board.Art>(art: A, ad: board.Ad, controls: core.Controls, f: co
             if r.best + 0.25 < need { o.say("read-time", r.from, r.name, "${tenth(r.best)} s", "${tenth(need)} s", "Hold it longer, or use fewer words.") }
         }
     }
-    o.all
+    Report { findings: o.all, exempt: [told_of(p, f.name) for p in seen] }
 }
 priv fn look<A: board.Art>(art: A, controls: core.Controls, f: core.Format, t: f32, step: f32, mut kit: board.Kit) -> Seen {
     let now = board.shoot(art, f, t, controls, true, mut kit)
     let next = board.shoot(art, f, t + step, controls, false, mut kit)
     Seen { t, now: move now, next: move next }
+}
+
+/// An exemption as it is gathered over the film: `key` is its text without the figures in it, so that a clock
+/// that runs is one, and `least` the smallest its letters were in the feed.
+priv struct Pass { kind: str, key: str, on: str, least: f32 }
+priv fn excused(mut all: Vec<Pass>, s: Seen, w: f32) {
+    for m in s.now.marks {
+        let kinds: Vec<str> = []
+        if m.role == .Detail { kinds.push("detail") }
+        if m.bleed { kinds.push("bleed") }
+        if m.under { kinds.push("under") }
+        if m.claimed { kinds.push("claim") }
+        if m.struck { kinds.push("struck") }
+        if m.role == .Brand && s.now.marks.any({ p => p.role == .Product && p.holds_of(m.box) > ON_PRODUCT }) { kinds.push("brand") }
+        let feed = if m.size > 0.0 && at_rest(m, s.next) { m.size * 390.0 / w } else { std.f32.INFINITY }
+        for kind in kinds {
+            let key = name_of(m)
+            for d in ["1", "2", "3", "4", "5", "6", "7", "8", "9"] { key = "${key.replace(d, "0")}" }
+            if all.find_index({ p => p.kind == kind && p.key == key }) is .Some(i) { all[i].least = std.num.min(all[i].least, feed); continue }
+            all.push(Pass { kind: kind.clone(), key, on: name_of(m), least: feed })
+        }
+    }
+}
+priv fn told_of(p: Pass, format: str) -> Exempt {
+    let says = match p.kind {
+        "detail" => "belongs to a picture: not held to safe zone, size, contrast or reading time"
+        "bleed" => "may run off the canvas"
+        "under" => "words may lie on it"
+        "claim" => "stands where the ad says it does; something is drawn there, but whether it is this nobody checked"
+        "struck" => "struck out on purpose"
+        _ => "lies on a product"
+    }
+    Exempt { kind: p.kind.clone(), format: format.clone(), on: p.on.clone(), says: "$says", measured: if p.least < 1.0e6 { "${tenth(p.least)} px" } else { "" } }
 }
 
 /// What must hold for the scenes of a film.
@@ -211,6 +272,9 @@ priv fn frame(mut o: Told, s: Seen) {
         let name = name_of(m)
         if m.missing { o.say("missing-glyph", t, name, "a letter without a shape", "all of them", "Use a face that covers the copy.") }
         if m.stretch > 1.02 { o.say("upscaled", t, name, "${tenth(m.stretch * 100.0)}%", "100%", "Use a larger file, or draw it smaller.") }
+        if m.hollow == "unseen" { o.say("claim", t, name, "inside a faded, blurred or blended group, where nothing can be measured", "outside of it", "Claim it after the group, in the canvas's own pixels.") } else if m.hollow != "" {
+            o.say("claim", t, name, "nothing is drawn in ${m.hollow}", "something in every half", "Draw it before the claim, or claim only the place it takes up.")
+        }
         if m.role == .Product {
             if !m.bleed && !s.now.frame.inset(-1.0, -1.0).holds(m.box) { o.say("clipped-subject", t, name, sides(m.box, s.now.frame), "on the canvas", "Move it in, or say `bleed: true` if it is meant to run off.") }
             continue
@@ -218,22 +282,47 @@ priv fn frame(mut o: Told, s: Seen) {
         if m.role != .Detail && !m.bleed && !s.now.safe.inset(-1.0, -1.0).holds(m.box) {
             o.say("safe-zone", t, name, sides(m.box, s.now.safe), "inside ${box_of(s.now.safe)}", "Lay it out in `b.safe`; platforms draw over the rest.")
         }
+        if !m.plate.is_empty() {
+            if !s.now.safe.inset(-1.0, -1.0).holds(m.plate) { o.say("safe-zone", t, "the button of $name", sides(m.plate, s.now.safe), "inside ${box_of(s.now.safe)}", "Lay the whole button out in `b.safe`, not only its label.") }
+            if !m.plate.inset(-1.0, -1.0).holds(m.box) { o.say("button", t, name, "its label is ${sides(m.box, m.plate)} of the button", "inside", "Make the button as wide as `label.box.w()` and some air.") }
+        }
+        if m.role == .Price && core.words_in(m.text) > 4 { o.say("price", t, name, "${core.words_in(m.text)} words", "4 words", "Give the rest a role of its own; `.Price` is for the figure.") }
         if !is_words(m) { continue }
         let feed = m.size * 390.0 / o.w
-        let least: f32 = match m.role { .Headline => 20.0, .Support | .Cta | .Brand => 11.0, _ => 7.0 }
-        if m.role != .Detail && feed < least - 0.05 { o.say("feed-size", t, name, "${tenth(feed)} px", "${tenth(least)} px", "Give it more room or fewer words; people hold this in one hand.") }
+        let least: f32 = match m.role { .Headline => 20.0, .Support | .Price | .Cta | .Brand => 11.0, _ => 7.0 }
+        if m.role != .Detail && feed < least - 0.05 { o.say("feed-size", t, name, "${short(feed, least)} px", "${tenth(least)} px", "Give it more room or fewer words; people hold this in one hand.") }
         if m.cut > 1.0 { o.say("clipped-text", t, name, "${tenth(m.cut)} px cut off", "whole", "Widen the clip or move the words.") }
         if m.role == .Detail { continue }
         if m.alpha < 0.95 { o.say("faint", t, name, "alpha ${tenth(m.alpha)}", "1", "Mix its colour towards the ground with `blend` instead."); continue }
         if m.covered { o.say("covered", t, name, "something lies on it", "nothing", "Draw the words later, or move what covers them.") }
         let need: f32 = if feed >= 24.0 { 3.0 } else { 4.5 }
         if m.contrast == 0.0 { o.say("contrast", t, name, "not measurable inside a blurred or blended group", tenth(need), "Draw words outside of such groups."); continue }
-        if m.contrast < need { o.say("contrast", t, name, tenth(m.contrast), tenth(need), "Darken or lighten one side, or move the words to a calmer place.") }
+        if m.contrast < need { o.say("contrast", t, name, short(m.contrast, need), tenth(need), "Darken or lighten one side, or move the words to a calmer place.") }
+    }
+    for p in s.now.pointers {
+        let next = s.next.pointers.find_index({ q => q.what == p.what })
+        let still = next is .Some(i) && std.f32.abs(s.next.pointers[i].x - p.x) < 0.4 && std.f32.abs(s.next.pointers[i].y - p.y) < 0.4 && std.f32.abs(s.next.pointers[i].alpha - p.alpha) < 0.001
+        if p.busy || !still { continue }
+        // A little room: the end may stop just short of what it means.
+        let end = core.rect(p.x - 6.0, p.y - 6.0, 12.0, 12.0)
+        if !s.now.frame.holds(end) || !s.now.marks.any({ m => (m.role == .Product || m.role == .Detail) && !is_words(m) && m.holds_of(end) > 0.0 }) {
+            o.say("callout", t, "the callout \"${p.what}\"", "ends at ${tenth(p.x)},${tenth(p.y)}, where there is no product", "on what it is about", "Move its last point onto the product, or claim the part it means as `.Detail`.")
+        }
+    }
+    for m in rest {
+        if !must_read(m.role) { continue }
+        for p in rest {
+            if p.role != .Product { continue }
+            let button = !m.plate.is_empty() && p.holds_of(m.plate) > ON_PRODUCT
+            if button { o.say("on-product", t, "the button of ${name_of(m)} on ${name_of(p)}", "${share(p.holds_of(m.plate))} of it covers the product", "beside it", "Give the button room of its own; the product is what they came to see."); continue }
+            let on = p.holds_of(m.box)
+            if on > ON_PRODUCT && (!p.under || m.role == .Cta) { o.say("on-product", t, "${name_of(m)} on ${name_of(p)}", "${share(on)} of it lies on the product", "beside it", "Move one of them. If words belong there, as on a seal, say `under: true` of the product; if the picture is the ground, use `lay_photo` and claim the product's own place.") }
+        }
     }
     for i in 0..rest.len() {
         for j in 0..rest.len() {
             let (a, b) = (rest[i].clone(), rest[j].clone())
-            if i < j && must_or_brand(a) && must_or_brand(b) && a.box.inset(0.5, 0.5).touches(b.box.inset(0.5, 0.5)) {
+            if i < j && must_or_brand(a) && must_or_brand(b) && meet(a, b) {
                 o.say("overlap", t, "${name_of(a)} and ${name_of(b)}", "they meet", "apart", "Cut the region for one before placing the other.")
             }
             if i != j && a.clear > 0.0 && b.role != .Product && b.role != .Detail && !a.box.touches(b.box) && a.box.inset(- a.clear + 0.5, - a.clear + 0.5).touches(b.box) {
@@ -242,6 +331,11 @@ priv fn frame(mut o: Told, s: Seen) {
         }
     }
 }
+/// How much of a text or a button may lie on a product before it counts: a corner that grazes it does not.
+priv const ON_PRODUCT: f32 = 0.03
+priv fn share(x: f32) -> str { "${std.num.max(1.0, std.f32.round(x * 100.0)).to_u32()}%" }
+/// Whether two texts, or the button of one and the other, share a place.
+priv fn meet(a: board.Mark, b: board.Mark) -> bool { a.box.join(a.plate).inset(0.5, 0.5).touches(b.box.join(b.plate).inset(0.5, 0.5)) }
 priv fn must_or_brand(m: board.Mark) -> bool { must_read(m.role) || m.role == .Brand }
 priv fn box_of(r: core.Rect) -> str { "${tenth(r.l)},${tenth(r.t)} to ${tenth(r.r)},${tenth(r.b)}" }
 priv fn sides(m: core.Rect, r: core.Rect) -> str {
@@ -263,10 +357,10 @@ priv fn whole(mut o: Told, s: Seen) {
         if m.role == .Support { sub = std.num.max(sub, m.size) }
         if m.role == .Cta { has[1] = true }
         if m.role == .Brand { has[2] = true }
-        if m.role == .Headline || m.role == .Support || m.role == .Cta { words += core.words_in(m.text) }
+        if m.role == .Headline || m.role == .Support || m.role == .Price || m.role == .Cta { words += core.words_in(m.text) }
     }
     let names: [str; 3] = ["headline", "call to action", "brand"]
     for i in 0..3u64 { if !has[i] { o.say("missing-role", s.t, names[i], "none", "one", "The still has to work alone: add it, or move the poster.") } }
-    if head > 0.0 && sub > 0.0 && head < sub * 1.6 { o.say("hierarchy", s.t, "headline", "${tenth(head / sub)} times the support", "1.6 times", "Let one thing lead.") }
+    if head > 0.0 && sub > 0.0 && head < sub * 1.6 { o.say("hierarchy", s.t, "headline", "${short(head / sub, 1.6)} times the support", "1.6 times", "Let one thing lead.") }
     if words > 32 { o.say("word-budget", s.t, "copy", "$words words", "32 words", "Cut until it hurts.") }
 }

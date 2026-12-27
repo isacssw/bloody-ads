@@ -3,18 +3,24 @@ namespace host
 priv fn no(args: Vec<str>) -> str { try { let _ = ask(args)?; "" } catch { Stop { detail } => detail } }
 
 test "a question is read, or refused with a reason" {
-    let a = try { ask(["shot", "--format", "4x5", "--feed", "--at", "1.5", "--set", "headline=a=b\\nc"])? } catch { Stop { .. } => Asked { cmd: "", sets: [], take: "", save: "", format: "", at: 0.0, feed: false, ui: false, json: false, stills: false, mute: false, crop: "", out: "" } }
+    let a = try { ask(["shot", "--format", "4x5", "--feed", "--at", "1.5", "--set", "headline=a=b\\nc"])? } catch { Stop { .. } => Asked { cmd: "", sets: [], take: "", save: "", format: "", at: 0.0, feed: false, ui: false, json: false, stills: false, mute: false, unjudged: false, crop: "", out: "" } }
     assert a.cmd == "shot" && a.format == "4x5" && a.feed && !a.ui && a.at == 1.5
     assert a.sets[0].0 == "headline" && a.sets[0].1 == "a=b\nc"
     assert no(["shot", "--at", "soon"]).contains("seconds")
     assert no(["shot", "--set", "headline"]).contains("name=value")
     assert no(["shot", "--loud", "yes"]).contains("unknown option")
     assert no(["check", "render"]).contains("one command")
+    assert no(["render", "--no-check"]) == "" && no(["verify", "--no-check"]).contains("render only")
 }
 test "a crop stays inside" {
     let s = board.Shot { w: 2, h: 2, rgba: [1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4], marks: [], faults: [], frame: core.rect(0.0, 0.0, 2.0, 2.0), safe: core.rect(0.0, 0.0, 2.0, 2.0) }
     assert (try { cropped(s, "1,1,1,1")?.rgba.clone() } catch { Stop { .. } => [] }) == [4, 4, 4, 4]
     assert try { let _ = cropped(s, "1,1,2,1")?; false } catch { Stop { .. } => true }
+}
+priv fn let_off(f: str, px: str) -> check.Exempt { check.Exempt { kind: "detail", format: f.clone(), on: "Role.Detail \"a\nb\"", says: "is let off", measured: px.clone() } }
+test "an exemption is told once, with every canvas it is on" {
+    assert excuses("x", [let_off("4x5", "9.0 px"), let_off("1x1", "")]) == ["exempt  x: detail (is let off)", "    Role.Detail \"a / b\"  4x5 9.0 px, 1x1"]
+    assert excuses("x", []) == []
 }
 test "a hash is written in full" { assert hash_of([]) == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262" }
 test "a clip that was never recorded leaves its film silent, not broken" { provide { std.sys.Host } {
@@ -28,3 +34,19 @@ test "a take cannot be called by a path, and a second is a second" {
     assert no(["save", "../x"]).contains("a take is called by") && no(["shot", "--take", "a/b"]).contains("a take is called by")
     assert no(["shot", "--at", "nan"]).contains("seconds") && no(["shot", "--at", "-3"]).contains("seconds")
 }
+/// An ad with nothing on it but a colour: it has no headline, no call to action and no brand.
+priv struct Empty {}
+impl board.Art for Empty {
+    fn controls(_: Empty, mut _c: core.Controls) {}
+    fn draw(_: Empty, mut b: board.Board) { b.fill(b.frame, 0.0, board.hex(0x336699)) }
+}
+priv fn ran(args: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    try { go(Empty {}, board.Ad { name: "empty", idea: "", faces: [], formats: ["1x1"] }, args)? } catch { Stop { .. } => false }
+}
+test "render checks first, and writes nothing for an ad that fails" { provide { std.sys.Host, std.tasks.PoolTasks } {
+    let (dir, file) = ("build/test-render", "build/test-render/empty-1x1.png")
+    let _ = try std.sys.Fs.remove(file)
+    assert !ran(["render", "--out", dir.clone()]) && !there(file)
+    assert ran(["render", "--no-check", "--out", dir.clone()]) && there(file)
+    let _ = try std.sys.Fs.remove(file)
+} }

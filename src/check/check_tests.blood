@@ -38,14 +38,17 @@ priv fn film(seconds: f32, poster: f32, draw: fn(mut board.Board) -> ()) -> Sket
     s.ad.motion = .Some(board.Motion { seconds, poster })
     s
 }
-/// The rules an ad trips on the square, each once.
-priv fn tripped(a: Sketch) -> Vec<str> needs { std.sys.Fs } fails { board.Error, std.sys.IoError } {
+priv fn reviewed(a: Sketch, format: str) -> Report needs { std.sys.Fs } fails { board.Error, std.sys.IoError } {
     let k = kit()?
     let c = core.Controls.new()
     Sketch.controls(a, mut c)
+    let f = core.format_named(format) ?? fail board.Error { detail: "no canvas $format" }
+    review(a, a.ad, c, f, mut k)
+}
+/// The rules an ad trips on the square, each once.
+priv fn tripped(a: Sketch) -> Vec<str> needs { std.sys.Fs } fails { board.Error, std.sys.IoError } {
     let out: Vec<str> = []
-    let .Some(f) = core.format_named("1x1") else { return out }
-    for x in review(a, a.ad, c, f, mut k) { if !out.contains(x.rule) { out.push(x.rule.clone()) } }
+    for x in reviewed(a, "1x1")?.findings { if !out.contains(x.rule) { out.push(x.rule.clone()) } }
     out
 }
 
@@ -81,7 +84,7 @@ test "clipped-text" { provide { std.sys.Host } {
 } }
 test "covered" { provide { std.sys.Host } { assert tripped(ad({ mut b => good(mut b, ""); b.fill(core.rect(b.safe.l, b.safe.t + 180.0, 90.0, 90.0), 0.0, board.hex(0xff0000)) }))? == ["covered"] } }
 test "clear-space" { provide { std.sys.Host } {
-    assert tripped(ad({ mut b => good(mut b, "brand"); b.claim(core.rect(b.safe.l + 160.0, b.safe.t + 590.0, 100.0, 50.0), board.As { role: .Brand, text: "logo", clear: 60.0 }) }))? == ["clear-space"]
+    assert tripped(ad({ mut b => good(mut b, "brand"); b.fill(core.rect(b.safe.l + 160.0, b.safe.t + 590.0, 100.0, 50.0), 0.0, board.hex(INK)); b.claim(core.rect(b.safe.l + 160.0, b.safe.t + 590.0, 100.0, 50.0), board.As { role: .Brand, text: "logo", clear: 60.0 }) }))? == ["clear-space"]
 } }
 test "missing-glyph" { provide { std.sys.Host } { assert tripped(ad({ mut b => good(mut b, "support"); words(mut b, .Support, "Said 漢 once", 50.0, 0.0, 200.0, INK) }))? == ["missing-glyph"] } }
 test "upscaled" { provide { std.sys.Host } {
@@ -170,3 +173,117 @@ test "sound, voice and loudness" {
     assert heard({ mut m => m.speak(talk(2.0), 5.0, 0.0) }) == ["voice"]
     assert heard({ mut m => m.target = -40.0; m.speak(talk(4.0), 0.5, 0.0) }) == ["loudness"]
 }
+
+// What stands on what
+
+priv const BLUE: u32 = 0x2040c0
+/// The call to action on a button drawn by hand: its box, and where the label is.
+priv fn by_hand(mut b: board.Board, r: core.Rect, x: f32, y: f32) {
+    b.fill(r, 40.0, board.hex(BLUE))
+    words(mut b, .Cta, "Buy it", 50.0, x, y, 0xffffff)
+}
+test "a button is judged by its box, drawn by hand or not" { provide { std.sys.Host } {
+    // Its label stands in the safe zone each time.
+    assert tripped(ad({ mut b => good(mut b, "cta"); by_hand(mut b, core.rect(b.safe.l, 650.0, 230.0, 90.0), 30.0, 600.0) }))? == []
+    assert tripped(ad({ mut b => good(mut b, "cta"); by_hand(mut b, core.rect(40.0, 650.0, 260.0, 90.0), 30.0, 600.0) }))? == ["safe-zone"]
+    let off = reviewed(ad({ mut b => good(mut b, "cta"); let l = b.set(sans(), "Buy it", 50.0, b.safe); b.button(core.rect(-60.0, 650.0, 420.0, 90.0), 40.0, l, board.hex(BLUE), board.hex(0xffffff)) }), "1x1")?.findings
+    assert off.len() == 1 && off[0].rule == "safe-zone" && off[0].on.contains("the button of") && off[0].measured.contains("132.0 px over the left")
+    // A band across the canvas is a ground, not a button.
+    assert tripped(ad({ mut b => good(mut b, "cta"); by_hand(mut b, core.rect(0.0, 600.0, 1080.0, 60.0), 30.0, 540.0) }))? == []
+} }
+test "button, too small for its label" { provide { std.sys.Host } {
+    assert tripped(ad({ mut b => good(mut b, "cta"); let l = b.set(sans(), "Buy it", 50.0, b.safe); b.button(core.rect(b.safe.l + 30.0, 650.0, 120.0, 90.0), 20.0, l, board.hex(BLUE), board.hex(0xffffff)) }))?.contains("button")
+} }
+priv fn thing(mut b: board.Board, under: bool) { let p = b.photo("thing"); b.place(p, core.rect(500.0, 400.0, 200.0, 200.0), board.As { role: .Product, text: "big", under }) }
+test "on-product" { provide { std.sys.Host } {
+    assert tripped(ad({ mut b => good(mut b, "cta"); thing(mut b, false); let l = b.set(sans(), "Buy it", 50.0, b.safe); b.button(core.rect(480.0, 450.0, 240.0, 90.0), 40.0, l, board.hex(0xffffff), board.hex(INK)) }))? == ["on-product"]
+    // Not even where words may.
+    assert tripped(ad({ mut b => good(mut b, "cta"); thing(mut b, true); let l = b.set(sans(), "Buy it", 50.0, b.safe); b.button(core.rect(480.0, 450.0, 240.0, 90.0), 40.0, l, board.hex(0xffffff), board.hex(INK)) }))? == ["on-product"]
+    // Only the box lies on it, not the label.
+    assert tripped(ad({ mut b => good(mut b, "cta"); thing(mut b, false); by_hand(mut b, core.rect(300.0, 450.0, 260.0, 90.0), 250.0, 400.0) }))? == ["on-product"]
+    assert tripped(ad({ mut b => good(mut b, "support"); thing(mut b, false); words(mut b, .Support, "Said", 50.0, 440.0, 400.0, 0xffffff) }))?.contains("on-product")
+    assert !tripped(ad({ mut b => good(mut b, "support"); thing(mut b, true); words(mut b, .Support, "Said", 50.0, 440.0, 400.0, 0xffffff) }))?.contains("on-product")
+} }
+test "the see-through part of a picture is not the product" { provide { std.sys.Host } {
+    let k = kit()?
+    let px: Vec<u8> = []
+    for i in 0..40000u32 { px.push(200); px.push(40); px.push(40); px.push(if i % 200 < 100 { 255 } else { 0 }) }
+    k.add_photo("half", pix.png_of(pix.Pixels { w: 200, h: 200, rgba: px, opaque: false }) ?? fail board.Error { detail: "no png" })?
+    let .Some(f) = core.format_named("1x1") else { assert false; return }
+    for (x, bad) in [(430.0f32, true), (550.0, false)] {
+        let b = board.Board.new(f, 0.0, core.Controls.new(), true, move k)
+        let p = b.photo("half")
+        b.place(p, core.rect(500.0, 640.0, 200.0, 200.0), board.As { role: .Product, text: "half" })
+        k = board.Kit.new()
+        let s = b.finish(mut k)
+        assert (s.marks[0].holds_of(core.rect(x + 60.0, 700.0, 80.0, 40.0)) > ON_PRODUCT) == bad
+    }
+} }
+test "callout" { provide { std.sys.Host } {
+    assert tripped(ad({ mut b => good(mut b, ""); b.callout([(500.0, 420.0), (400.0, 420.0), (200.0, 450.0)], 3.0, board.hex(INK), "the red") }))? == []
+    assert tripped(ad({ mut b => good(mut b, ""); b.callout([(500.0, 420.0), (400.0, 450.0)], 3.0, board.hex(INK), "the red") }))? == ["callout"]
+    // A part that is drawn and claimed will do, and an empty claim will not.
+    assert tripped(ad({ mut b => good(mut b, ""); b.fill(core.rect(390.0, 440.0, 40.0, 40.0), 0.0, board.hex(BLUE)); b.claim(core.rect(390.0, 440.0, 40.0, 40.0), board.As { role: .Detail, text: "a part" }); b.callout([(500.0, 420.0), (400.0, 450.0)], 3.0, board.hex(INK), "the part") }))? == []
+    assert tripped(ad({ mut b => good(mut b, ""); b.callout([(500.0, 420.0), (400.0, 450.0)], 3.0, board.hex(INK), "the part"); b.claim(core.rect(390.0, 440.0, 40.0, 40.0), board.As { role: .Detail, text: "a part" }) }))? == ["claim", "callout"]
+} }
+priv const PAN: core.Rect = core.Rect { l: 500.0, t: 400.0, r: 700.0, b: 600.0 }
+priv fn pan(mut b: board.Board) { b.claim(PAN, board.As { role: .Product, text: "pan" }) }
+test "claim: ground, light, shadow and grain are nothing, and half a picture is not a picture" { provide { std.sys.Host } {
+    assert tripped(ad({ mut b => good(mut b, ""); b.fill(PAN, 0.0, board.hex(0xff0000)); pan(mut b) }))? == []
+    assert tripped(ad({ mut b => good(mut b, ""); pan(mut b) }))? == ["claim"]
+    assert tripped(ad({ mut b => good(mut b, ""); b.shadow(PAN, 0.0, 20.0, board.hex(INK).fade(0.4)); b.pool(PAN, 10.0, board.hex(INK).fade(0.4), .Multiply); b.grain(0.2); pan(mut b) }))? == ["claim"]
+    assert tripped(ad({ mut b => good(mut b, ""); b.fill(core.Rect { r: 600.0, ..PAN }, 0.0, board.hex(0xff0000)); pan(mut b) }))? == ["claim"]
+    // Grain over a drawing does not take the drawing away; painting the canvas over does.
+    assert tripped(ad({ mut b => good(mut b, ""); b.fill(PAN, 0.0, board.hex(0xff0000)); b.grain(0.2); pan(mut b) }))? == []
+    assert tripped(ad({ mut b => b.fill(PAN, 0.0, board.hex(0xff0000)); good(mut b, ""); pan(mut b) }))? == ["claim"]
+    // Nor is it hidden in a group that cannot be measured.
+    assert tripped(ad({ mut b => good(mut b, ""); b.group(board.Pose { alpha: 0.9 }) { mut b => pan(mut b) } }))? == ["claim"]
+} }
+
+// Prices
+
+test "a price may be as large as it likes, in at most four words" { provide { std.sys.Host } {
+    assert tripped(ad({ mut b => good(mut b, ""); words(mut b, .Price, "$6", 170.0, 500.0, 300.0, INK) }))? == []
+    assert tripped(ad({ mut b => good(mut b, ""); words(mut b, .Support, "$6", 170.0, 500.0, 300.0, INK) }))? == ["hierarchy"]
+    assert tripped(ad({ mut b => good(mut b, ""); words(mut b, .Price, "a whole line about nothing", 40.0, 300.0, 300.0, INK) }))? == ["price"]
+    assert tripped(ad({ mut b => good(mut b, ""); words(mut b, .Price, "$6", 24.0, 500.0, 300.0, INK) }))? == ["feed-size"]
+} }
+priv fn old_price(mut b: board.Board) { let s = b.set(sans(), "was $12", 50.0, core.rect(500.0, 400.0, 400.0, 100.0)); b.strike(.Price, s, 1, board.hex(INK), board.hex(0xff0000)) }
+test "a price struck out is not covered, unless something else lies on it" { provide { std.sys.Host } {
+    let all = reviewed(ad({ mut b => good(mut b, ""); old_price(mut b) }), "1x1")?
+    assert all.findings.is_empty() && all.exempt.len() == 1 && all.exempt[0].kind == "struck"
+    assert tripped(ad({ mut b => good(mut b, ""); old_price(mut b); b.fill(core.rect(500.0, 400.0, 60.0, 60.0), 0.0, board.hex(0xff0000)) }))? == ["covered"]
+    // A line drawn by hand still counts as something on the words.
+    assert tripped(ad({ mut b => good(mut b, ""); let s = b.set(sans(), "was $12", 50.0, core.rect(500.0, 400.0, 400.0, 100.0)); b.ink(.Price, s, board.hex(INK)); b.line(500.0, s.box.cy(), s.box.r, s.box.cy(), 4.0, board.hex(0xff0000)) }))? == ["covered"]
+} }
+
+// What the ad says of itself
+
+test "every exemption is told" { provide { std.sys.Host } {
+    let got = reviewed(ad({ mut b =>
+        good(mut b, "thing")
+        let p = b.photo("thing")
+        b.place(p, core.rect(960.0, 400.0, 180.0, 180.0), board.As { role: .Product, text: "thing", bleed: true, under: true })
+        b.fill(PAN, 0.0, board.hex(BLUE))
+        pan(mut b)
+        words(mut b, .Detail, "tiny 12:30", 8.0, 0.0, 420.0, INK)
+        words(mut b, .Detail, "tiny 11:59", 8.0, 0.0, 450.0, INK)
+        words(mut b, .Brand, "Brand", 40.0, 450.0, 380.0, 0xffffff)
+    }), "1x1")?
+    assert got.findings.is_empty()
+    let kinds: Vec<str> = [x.kind.clone() for x in got.exempt]
+    assert kinds == ["brand", "bleed", "under", "claim", "detail"] || kinds == ["bleed", "under", "claim", "detail", "brand"]
+    for x in got.exempt { if x.kind == "detail" { assert x.measured == "2.9 px" } }
+    assert reviewed(ad({ mut b => good(mut b, "") }), "1x1")?.exempt.is_empty()
+} }
+test "what falls just short is never rounded up to what was asked" { provide { std.sys.Host } {
+    assert short(1.5999, 1.6) == "1.59" && short(1.2, 1.6) == "1.2" && short(4.471, 4.5) == "4.47"
+    let got = reviewed(ad({ mut b => good(mut b, "support"); words(mut b, .Support, "Said in one line", 69.0, 0.0, 180.0, INK) }), "1x1")?.findings
+    assert got.len() == 1 && got[0].measured == "1.59 times the support"
+} }
+test "a tall ad for one platform is held to the margins of that platform" { provide { std.sys.Host } {
+    // 80 px from the left: free on Meta, under the buttons of none, but outside of what TikTok asks.
+    let draw: fn(mut board.Board) -> () = { mut b => good(mut b, "cta"); words(mut b, .Cta, "Buy it", 50.0, 80.0 - b.safe.l, 600.0, INK) }
+    assert reviewed(ad(draw), "9x16-meta")?.findings.is_empty() && reviewed(ad(draw), "9x16-shorts")?.findings.is_empty()
+    for f in ["9x16-tiktok", "9x16"] { let got = reviewed(ad(draw), f)?.findings; assert got.len() == 1 && got[0].rule == "safe-zone" && got[0].format == f }
+} }

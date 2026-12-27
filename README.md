@@ -164,7 +164,7 @@ every time. There are no templates and no editor.
 ./bloody-ads list
 ./bloody-ads contact night_train      # every canvas on one sheet, in out/night_train/
 ./bloody-ads story small_hours        # a film, scene by scene
-./bloody-ads render sundown           # PNGs and H.264 MP4s; a long one, allow a few minutes
+./bloody-ads render sundown           # checked, then PNGs and H.264 MP4s; a long one, allow a few minutes
 ./bloody-ads init my_ad               # a blank still with its roles
 ./bloody-ads init my_film --film      # a blank film in three scenes
 ```
@@ -206,9 +206,17 @@ fn score(_: Ad, _c: core.Controls, mut m: sound.Mix) {
 ./bloody-ads probe        # what ffprobe says about the MP4s
 ```
 
-`./bloody-ads rules` lists what the checker asks for: safe zones, contrast, size in a 390 px feed, reading time, flashes,
-hook and end card, loudness and more. It proves that nothing is broken. It cannot tell whether the idea is any good,
-so look at the sheets.
+`./bloody-ads rules` lists what the checker asks for: safe zones, contrast, size in a 390 px feed, buttons and words on top of
+the product, callouts that point at nothing, reading time, flashes, hook and end card, loudness and more. It proves that
+nothing it measures is broken. It cannot tell whether the idea is any good, so look at the sheets.
+
+- **`render` runs `check` first** and writes nothing for an ad that fails. `render --no-check` draws it anyway, to look into
+  the fault.
+- **What an ad exempts itself from is always printed**: lettering called `Detail`, pictures meant to run off, places it
+  `claim`s. A claim is also held against the pixels, so an empty one fails.
+- **9:16 has a canvas for each platform**: `9x16-meta` (Stories and Reels), `9x16-tiktok` and `9x16-shorts`. Plain `9x16` keeps
+  clear of all of them at once and leaves the least room. An ad lists the ones it wants, or: `./bloody-ads contact
+  night_train --format 9x16-meta`.
 
 ### How it is built
 
@@ -231,8 +239,9 @@ those paths.
 - Tested on macOS on Apple silicon. The compiler's version is pinned in `scripts/BLOOD_SHA` and the
   checksums of its archives in `scripts/setup`. Linux archives are among them, but untried.
 - Byte for byte means on one machine with one ffmpeg. Another build of x264 may encode the same frames differently.
-- The 9:16 safe zone is the strictest edge of what others report for Reels, TikTok and Shorts. None of it was
-  measured by us, and platforms change; sources are in [`src/core/format.blood`](src/core/format.blood).
+- The 9:16 safe zones are what others report for Reels, TikTok and Shorts, and plain `9x16` is the strictest edge of the
+  three. None of it was measured by us, and platforms change; sources are in [`src/core/format.blood`](src/core/format.blood).
+- The checker does not know what words mean: an offer whose figures do not add up, or a missing disclosure, passes.
 - It draws in two dimensions. For path-traced film, use Bloodshot and bring its frames in as pictures.
 - There is no text-to-speech. Record or generate a voice elsewhere and name the file.
 - Blood is young and so is this. Expect things to change.
