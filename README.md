@@ -1,6 +1,20 @@
-# Bloody Ads
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/brand/logo-light.svg">
+    <img src="docs/brand/logo-light.svg" alt="Bloody Ads" width="440">
+  </picture>
+</p>
 
-## Make the ad you mean.
+<h1 align="center">Make the ad you mean.</h1>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#ads-to-look-at-and-learn-from">Ads</a> ·
+  <a href="#under-the-hood">Under the hood</a> ·
+  <a href="#limits">Limits</a> ·
+  <a href="LICENSE">MIT</a>
+</p>
 
 You know the moment you're looking for. The words. The pause. The product in the light.
 
