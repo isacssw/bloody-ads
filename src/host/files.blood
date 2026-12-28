@@ -25,9 +25,9 @@ fn hash_of(bytes: [u8]) -> str {
 }
 
 /// The files an ad needs, read once and given to every worker.
-struct Stuff { faces: Vec<(str, Vec<u8>)>, pictures: Vec<(str, Vec<u8>)> }
+struct Stuff { faces: Vec<(str, Vec<u8>)>, pictures: Vec<(str, Vec<u8>)>, said: Vec<(str, Option<Said>)> }
 /// An ad's own `assets/` comes before the shared `brands/`.
-priv fn look(ad: str, file: str) -> Option<str> needs { std.sys.Fs } {
+fn look(ad: str, file: str) -> Option<str> needs { std.sys.Fs } {
     for path in ["ads/$ad/assets/$file", "brands/$file"] { if there(path) { return .Some(path.clone()) } }
     .None
 }
@@ -35,15 +35,20 @@ priv fn find(ad: str, file: str) -> str needs { std.sys.Fs } fails { Stop } {
     look(ad, file) ?? fail Stop { detail: "$file is neither in ads/$ad/assets nor in brands" }
 }
 fn gather(ad: board.Ad) -> Stuff needs { std.sys.Fs } fails { Stop } {
-    let s = Stuff { faces: [], pictures: [] }
+    let s = Stuff { faces: [], pictures: [], said: [] }
     for f in ad.faces { s.faces.push((f.name.clone(), read(find(ad.name, f.file)?)?)) }
     for p in ad.pictures { s.pictures.push((p.name.clone(), read(find(ad.name, p.file)?)?)) }
+    for x in ad.sounds { s.said.push((x.name.clone(), if look(ad.name, x.file) is .Some(path) { said_beside(path)? } else { .None })) }
     s
 }
 fn kit_of(s: Stuff) -> board.Kit fails { board.Error } {
     let k = board.Kit.new()
     for (name, bytes) in s.faces { k.add_face(name, bytes.clone())? }
     for (name, bytes) in s.pictures { k.add_photo(name, bytes)? }
+    for (name, said) in s.said {
+        let lines: Vec<core.Caption> = if said is .Some(x) { x.captions() } else { [] }
+        k.add_said(name, lines)
+    }
     k
 }
 /// The sounds an ad lists. A WAV at 48 kHz is read as it is; anything else goes through ffmpeg once.
@@ -55,18 +60,21 @@ fn sounds(ad: board.Ad) -> Vec<sound.Named> needs { std.sys.Fs, std.sys.Process 
             out.push(sound.Named { name: s.name.clone(), clip: .None })
             continue
         }
-        let clip = sound.from_wav(read(path)?)
-        if clip is .None {
-            let c = std.sys.command("ffmpeg")
-            for a in ["-v", "error", "-i", path.clone(), "-vn", "-ac", "2", "-ar", "48000", "-c:a", "pcm_f32le", "-f", "wav", "-"] { c.args.push(a.clone()) }
-            clip = sound.from_wav(try { std.sys.run_bytes(c, 1_000_000_000)?.stdout } catch {
-                std.sys.IoError { .. } => fail Stop { detail: "$path is not a 48 kHz WAV, and ffmpeg is not here to turn it into one" }
-            })
-        }
-        if clip is .None { fail Stop { detail: "$path is not a sound this can read" } }
-        out.push(sound.Named { name: s.name.clone(), clip: move clip })
+        out.push(sound.Named { name: s.name.clone(), clip: .Some(clip_of(path)?) })
     }
     out
+}
+fn clip_of(path: str) -> sound.Clip needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let clip = sound.from_wav(read(path)?)
+    if clip is .None {
+        let c = std.sys.command("ffmpeg")
+        // One channel stays one: ffmpeg would make it two at 3 dB less, and `from_wav` does so at the same level.
+        for a in ["-v", "error", "-i", path.clone(), "-vn", "-af", "aformat=channel_layouts=mono|stereo", "-ar", "48000", "-c:a", "pcm_f32le", "-f", "wav", "-"] { c.args.push(a.clone()) }
+        clip = sound.from_wav(try { std.sys.run_bytes(c, 1_000_000_000)?.stdout } catch {
+            std.sys.IoError { .. } => fail Stop { detail: "$path is not a 48 kHz WAV, and ffmpeg is not here to turn it into one" }
+        })
+    }
+    clip ?? fail Stop { detail: "$path is not a sound this can read" }
 }
 fn png(s: board.Shot) -> Vec<u8> fails { Stop } {
     pix.png_of(pix.Pixels { w: s.w, h: s.h, rgba: s.rgba.clone(), opaque: true }) ?? fail Stop { detail: "the picture could not be written as PNG" }

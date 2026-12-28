@@ -56,5 +56,28 @@ type does it by letter. `arrive_by` colours by word. `kinetic.stands(block, at)`
   the scale, `-` holds (over bar lines too), `.` rests. Only drums take `x`. Voices: `Kick Snare Clap Hat Shaker Bass Pluck Keys Pad`. Scales: `Major Minor Dorian Pentatonic`.
 - `clip.part(from, to)`, `clip.fade(rise, fall)`, `sound.silence(s)`, `a.lay(b, at, gain, pan)`.
 
+### A voice
+
+Write `ads/<ad>/voice.txt`: a caption to a line, whole phrases, an empty line for a longer rest. Then `./bloody-ads voice <ad>`:
+
+| Option | |
+|---|---|
+| `--voice af_heart --speed 1.0` | Kokoro's English voices: `af_ am_` American, `bf_ bm_` British; a wrong name lists them. Speed 0.5 to 2 |
+| `--say "..."`, `--script file` | Words from elsewhere than `voice.txt` |
+| `--scene graph` | It has to fit that scene. Kept in the JSON, so `check` holds it to that from then on |
+| `--as hook` | `hook.txt` to `hook.wav` and `hook.json`; one for each scene keeps cuts free |
+| `--wav file` | A recording, any language. With a script its lines are spread by length: correct the seconds in the JSON by ear |
+| `--with program` | Called for each line with `<text file> <wav to write> <voice> <speed>`; may write `<wav>.words`, a second to a word, one a line. `scripts/voice/say` is one, for the voices of a Mac |
+
+It ends in 1 when the voice is longer than its scene or the film, or is cut off where `score` lays it. `check` adds the rule `script`: the voice
+is older than its text. Lay sound and captions by one number, the captions after `b.play`, in the film's own time:
+
+```blood
+priv const SPEAKS: f32 = 0.6
+if m.file("voice") is .Some(v) { m.speak(v, SPEAKS, 0.0) }                       // in score
+b.captions(b.spoken("voice", SPEAKS), type, size, b.safe, off, on)               // in draw
+```
+`b.spoken` is empty while there is no voice. Keep `voice.txt`, `voice.wav` and `voice.json` with the ad: rendering reads them and speaks nothing.
+
 The mix is mastered to -16 LUFS (`m.target`) with peaks under -1 dB. `render --mute` gives a silent track. Tie every effect to
 something seen, on the same number: a `const` or `r.at(..)`, never two figures that have to agree.

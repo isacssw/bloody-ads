@@ -205,3 +205,11 @@ test "a caption stands at the foot of its room while it is spoken" { provide { s
         if n == 1 { assert near(b.marks[0].box.b, b.safe.b, 0.01) && b.marks[0].box.r <= b.safe.r + 0.5 }
     }
 } }
+test "what is spoken in a sound comes at the film's own seconds" { provide { std.sys.Host } {
+    let k = kit()?
+    k.add_said("voice", [core.Caption { words: [0.5, 1.0], ..core.caption(0.5, 1.5, "two words") }])
+    let b = Board.new(square(), 0.0, core.Controls.new(), true, move k)
+    let all = b.spoken("voice", 2.0)
+    assert all.len() == 1 && all[0].from == 2.5 && all[0].to == 3.5 && all[0].words == [2.5, 3.0] && b.faults.is_empty()
+    assert b.spoken("nobody", 0.0).is_empty() && b.faults.len() == 1
+} }

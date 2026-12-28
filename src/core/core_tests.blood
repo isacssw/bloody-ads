@@ -112,3 +112,13 @@ test "a caption is said word by word" {
     assert i == 0 && all[0].words_said(1.0) == 1 && all[0].words_said(2.99) == 4
     assert all[0].words_said(1.5) == 2
 }
+test "a caption whose words were timed goes by those times" {
+    let c = Caption { words: [1.0, 1.1, 2.5], ..caption(1.0, 3.0, "a considerably longer") }
+    assert c.words_said(0.5) == 0 && c.words_said(1.05) == 1 && c.words_said(2.4) == 2 && c.words_said(2.5) == 3
+    // Times for other words than these are no times.
+    c.words = [1.0]
+    assert c.words_said(2.99) == 3
+    c.hold = 0.5
+    let all = [move c]
+    assert caption_at(all, 3.4) is .Some(_) && caption_at(all, 3.6) is .None
+}

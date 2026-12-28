@@ -16,6 +16,8 @@ pub struct Photo { pub w: f32, pub h: f32, priv image: gfx.Image }
 priv struct Named { name: str, photo: Photo, solid: Vec<bool> }
 /// How finely a mark's shape is known: so many places across, and as many down.
 pub const GRID: u64 = 64
+/// What is said in a sound, in that sound's own seconds.
+priv struct Said { name: str, lines: Vec<core.Caption> }
 
 pub struct Kit {
     priv faces: Vec<Loaded>
@@ -23,6 +25,7 @@ pub struct Kit {
     priv cuts: Vec<Cut>
     priv lines: Map<str, Line>
     priv photos: Vec<Named>
+    priv said: Vec<Said> = []
     priv st: ras.Store
     priv cache: ras.Cache
     priv speck: gfx.Image
@@ -72,6 +75,8 @@ pub fn Kit.add_photo(mut k: Kit, name: str, bytes: [u8]) fails { Error } {
     } }
     k.photos.push(Named { name: name.clone(), photo, solid: move solid })
 }
+/// The lines spoken in the sound called `name`; none if nobody wrote them down.
+pub fn Kit.add_said(mut k: Kit, name: str, lines: [core.Caption]) { k.said.push(Said { name: name.clone(), lines: lines.to_vec() }) }
 /// Pixels as red, green, blue, alpha.
 pub fn Kit.keep_pixels(mut k: Kit, w: u32, h: u32, rgba: [u8]) -> Photo {
     let image = k.st.image(w.to_i32(), h.to_i32(), false, rgba)

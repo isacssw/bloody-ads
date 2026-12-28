@@ -54,7 +54,8 @@ pub fn rules() -> Vec<(str, str)> {
         ("end-card", "The call to action and the brand stand still for the last 1.5 s of a film.")
         ("flash", "Nothing flashes more than three times in a second (measured on every frame by render and verify).")
         ("sound", "Every sound the ad uses is one it lists, and is laid within the film.")
-        ("voice", "Nobody is spoken over, and nobody is cut off by the end.")
+        ("voice", "Nobody is spoken over, cut off by the end, or still speaking when the scene they were made for is over.")
+        ("script", "A voice made from a script says what the script says now.")
         ("loudness", "Music and voice together measure -24 to -12 LUFS, and no peak is above -1 dB.")
         ("poster", "The still is a moment of the film.")
         ("hook", "Something to read or look at stands within the first half second.")
@@ -234,12 +235,35 @@ pub fn listen(m: sound.Mix, done: sound.Master) -> Vec<Finding> {
         if c.bus == .Voice {
             if c.to > m.seconds + 0.02 { o.say("voice", c.from, "voice at ${tenth(c.from)} s", "ends at ${tenth(c.to)} s", "within ${tenth(m.seconds)} s", "Start it earlier, say less, or hold the last scene longer.") }
             for v in voices { if c.from < v.to - 0.02 && v.from < c.to - 0.02 { o.say("voice", c.from, "voice at ${tenth(c.from)} s", "over the one at ${tenth(v.from)} s", "one at a time", "Move one of them.") } }
-            voices.push(c)
+            voices.push(c.clone())
         }
     }
     let carried = m.cues.any({ c => c.bus != .Effect && c.to > c.from })
     if carried && (done.lufs < -24.0 || done.lufs > -12.0) { o.say("loudness", 0.0, "mix", "${tenth(done.lufs)} LUFS", "-24 to -12 LUFS", "Set `target` between -16 and -14; if it is already, the mix is too sparse or too peaky.") }
     if done.peak > -1.0 { o.say("loudness", 0.0, "mix", "peak ${tenth(done.peak)} dB", "-1 dB", "Leave the limiter its room.") }
+    o.all
+}
+
+/// What is known of a voice besides its sound: the scene it has to fit, if any, and what no longer agrees with
+/// it, if anything.
+pub struct Voice { pub name: str, pub scene: str, pub stale: str }
+/// What must hold for voices that `bloody-ads voice` made.
+pub fn spoken(m: sound.Mix, reel: Option<core.Reel>, voices: [Voice]) -> Vec<Finding> {
+    let o = Told { format: "sound", w: 0.0, all: [] }
+    for v in voices {
+        if v.stale != "" { o.say("script", 0.0, v.name, v.stale, "the same", "Run `bloody-ads voice` again.") }
+        if v.scene == "" { continue }
+        let found: Option<u64> = .None
+        if reel is .Some(r) { found = r.scenes.find_index({ s => s.name == v.scene }) }
+        let .Some(i) = found else { o.say("voice", 0.0, v.name, "made for the scene \"${v.scene}\"", "a scene of this film", "Make it again with the right --scene."); continue }
+        if reel is .Some(r) {
+            let (from, to) = (r.scenes[i].from, r.scenes[i].to)
+            for c in m.cues {
+                if c.bus != .Voice || c.name != v.name || (c.from >= from - 0.02 && c.to <= to + 0.02) { continue }
+                o.say("voice", c.from, "${v.name} in ${v.scene}", "${tenth(c.from)} to ${tenth(c.to)} s", "within ${tenth(from)} to ${tenth(to)} s", "Start it earlier, say less, speak faster, or hold the scene longer.")
+            }
+        }
+    }
     o.all
 }
 

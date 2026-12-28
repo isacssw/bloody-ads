@@ -16,3 +16,7 @@ Bloody Ads is under the [MIT licence](LICENSE). It holds the following, each und
 [vendor/THIRD-PARTY-NOTICES.md](vendor/THIRD-PARTY-NOTICES.md) is Napkin Canvas's own list, kept as it came; it speaks of folders that are
 not here. [Blood](https://github.com/anomalyco/blood) (MIT) and its packages `brotli` and `image` are fetched, not kept here, but are part
 of a program built with them.
+
+`./bloody-ads voice --setup`, and only that, fetches [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0),
+[kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) (MIT) and what it needs, among it phonemizer and eSpeak NG (GPL 3.0). They run as
+a program of their own; nothing of them is here or in a film.
