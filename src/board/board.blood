@@ -284,14 +284,14 @@ priv fn look_at(b: Board, at: core.Rect) -> (str, Vec<bool>) {
 /// Which places of its box on the canvas a picture fills, however it is turned.
 priv fn shape_of(b: Board, p: Photo, r: core.Rect) -> Vec<bool> {
     let full: Vec<bool> = Vec.filled(GRID * GRID, true)
-    let .Some(i) = b.kit.photos.find_index({ n => n.photo == p }) else { return full }
+    let .Some(solid) = b.kit.solid_of(p) else { return full }
     let .Some(back) = b.c.matrix().invert() else { return full }
     let at = seen(b, r)
     let out: Vec<bool> = []
     for y in 0..GRID { for x in 0..GRID {
         let q = back.map(gfx.Point { x: at.l + at.w() * (x.to_f32() + 0.5) / GRID.to_f32(), y: at.t + at.h() * (y.to_f32() + 0.5) / GRID.to_f32() })
         let (u, v) = ((q.x - r.l) / r.w(), (q.y - r.t) / r.h())
-        out.push(u >= 0.0 && v >= 0.0 && u < 1.0 && v < 1.0 && b.kit.photos[i].solid[(v * GRID.to_f32()).to_u64() * GRID + (u * GRID.to_f32()).to_u64()])
+        out.push(u >= 0.0 && v >= 0.0 && u < 1.0 && v < 1.0 && solid[(v * GRID.to_f32()).to_u64() * GRID + (u * GRID.to_f32()).to_u64()])
     } }
     out
 }
@@ -423,6 +423,13 @@ pub fn Board.mark(mut b: Board, role: Role, text: str, f: (mut Board) -> ()) {
 pub fn Board.photo(mut b: Board, name: str) -> Photo {
     for p in b.kit.photos { if p.name == name { return p.photo } }
     b.fault("picture", "no picture is called \"$name\"")
+    Photo { w: 1.0, h: 1.0, image: gfx.NO_IMAGE }
+}
+/// The frame that a plate with a length shows at its own second `t`, to `place`, `cover` or `lay_photo` like any
+/// picture. It holds its first frame before 0 and its last after the end; for a loop give it `t % seconds`.
+pub fn Board.footage(mut b: Board, name: str, t: f32) -> Photo {
+    if b.kit.frame(name, t) is .Some(p) { return p }
+    b.fault("picture", "no plate that runs is called \"$name\"; a still one is for `photo`")
     Photo { w: 1.0, h: 1.0, image: gfx.NO_IMAGE }
 }
 /// What a picture is to the ad. `bleed` lets it run off the canvas, `under` lets words lie on it, as on a seal

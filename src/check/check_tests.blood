@@ -43,7 +43,7 @@ priv fn reviewed(a: Sketch, format: str) -> Report needs { std.sys.Fs } fails { 
     let c = core.Controls.new()
     Sketch.controls(a, mut c)
     let f = core.format_named(format) ?? fail board.Error { detail: "no canvas $format" }
-    review(a, a.ad, c, f, mut k)
+    review(a, a.ad, c, f, mut k, { mut _k => false })
 }
 /// The rules an ad trips on the square, each once.
 priv fn tripped(a: Sketch) -> Vec<str> needs { std.sys.Fs } fails { board.Error, std.sys.IoError } {
@@ -184,6 +184,10 @@ test "voice, for one that belongs to a scene" {
     assert voice_trips(7.0, "b", "") == ["voice"] && voice_trips(2.0, "b", "") == ["voice"] && voice_trips(3.5, "nobody", "") == ["voice"]
 }
 test "script" { assert voice_trips(3.5, "b", "it has changed") == ["script"] }
+test "plate" {
+    let got = plates([Plate { name: "cup", stale: "" }, Plate { name: "room", stale: "its script has changed" }])
+    assert got.len() == 1 && got[0].rule == "plate" && got[0].on == "room" && got[0].fix.contains("--only room")
+}
 
 // What stands on what
 

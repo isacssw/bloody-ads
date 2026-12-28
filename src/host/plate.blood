@@ -1,0 +1,189 @@
+/// 3D scenes, rendered once by a program outside and kept in the ad's assets as PNGs with a record of what they were
+/// made from. Ads only ever read those files, so nothing is rendered in 3D while one is drawn, checked or verified.
+namespace host
+
+/// What lies beside the frames, in `made.json`.
+@derive(std.Json)
+struct Made {
+    /// The hash of all that was asked for: the script, the files it uses, size, length, rate, engine, samples.
+    key: str
+    still: bool
+    w: u32
+    h: u32
+    fps: u32
+    frames: u32
+    /// The hash of the frames themselves.
+    pixels: str
+}
+fn home_of(ad: str, plate: str) -> str { "ads/$ad/assets/3d/$plate" }
+priv const RENDER: str = "scripts/3d/render"
+/// Changes when `scripts/3d` sets a scene up in another way, so that every plate is asked for anew.
+priv const RECIPE: u32 = 1
+
+priv fn script_of(p: board.Plate) -> str { if p.script == "" { "${p.name}.js" } else { p.script.clone() } }
+priv fn engine_of(p: board.Plate) -> str { match p.engine { .Cycles => "CYCLES", .Eevee => "BLENDER_EEVEE" } }
+/// Every file a plate is made from: the name its script knows it by, and what is in it.
+priv fn inputs(ad: str, p: board.Plate) -> Vec<(str, Vec<u8>)> needs { std.sys.Fs } fails { Stop } {
+    let script = script_of(p)
+    if !there("ads/$ad/3d/$script") { fail Stop { detail: "the plate \"${p.name}\" has no script; write it in ads/$ad/3d/$script" } }
+    let out = [(script.clone(), read("ads/$ad/3d/$script")?)]
+    for f in p.uses {
+        if f.starts_with("/") || f.contains("..") { fail Stop { detail: "the plate \"${p.name}\" uses \"$f\"; name it from ads/$ad/3d or from brands" } }
+        let from = if there("ads/$ad/3d/$f") { "ads/$ad/3d/$f" } else if there("brands/$f") { "brands/$f" } else { fail Stop { detail: "the plate \"${p.name}\" uses $f, which is neither in ads/$ad/3d nor in brands" } }
+        out.push((f.clone(), read(from)?))
+    }
+    out
+}
+priv fn key_of(p: board.Plate, files: [(str, Vec<u8>)]) -> str {
+    let text = "$RECIPE\n${p.name}\n${engine_of(p)} ${p.samples}\n${p.w}x${p.h} ${p.fps} fps ${p.frames()} frames\n"
+    for (name, bytes) in files { text = "$text${hash_of(bytes)} $name\n" }
+    hash_of(std.bytes.of_str(text))
+}
+/// What no longer agrees with the frames of a plate, or nothing.
+fn outdated(ad: str, p: board.Plate) -> str needs { std.sys.Fs } fails { Stop } {
+    if record_in(home_of(ad, p.name))? is .Some(m) { if m.key == key_of(p, inputs(ad, p)?) { return "" } }
+    "its script, its files or its settings have changed since it was rendered"
+}
+
+priv fn record_in(folder: str) -> Option<Made> needs { std.sys.Fs } fails { Stop } {
+    let path = "$folder/made.json"
+    if !there(path) { return .None }
+    .Some(try { std.json.decode<Made>(text_of(path)?)? } catch {
+        std.json.Bad { .. } => fail Stop { detail: "$path is not what `3d` writes; render the plate again with --fresh" }
+        Stop { detail } => fail Stop { detail }
+    })
+}
+priv fn pixels_in(folder: str, frames: u32) -> str needs { std.sys.Fs } fails { Stop } {
+    let all = ""
+    for n in 1..(frames + 1) { all = "$all${hash_of(read("$folder/${board.frame_file(n)}")?)}\n" }
+    hash_of(std.bytes.of_str(all))
+}
+/// The record of a plate whose frames are all there and as they were rendered.
+fn made_of(ad: str, name: str) -> Made needs { std.sys.Fs } fails { Stop } {
+    let folder = home_of(ad, name)
+    let .Some(m) = record_in(folder)? else { fail Stop { detail: "the plate \"$name\" has not been rendered yet; ./bloody-ads 3d $ad --only $name" } }
+    if pixels_in(folder, m.frames)? != m.pixels { fail Stop { detail: "the frames in $folder are not the ones that were rendered; ./bloody-ads 3d $ad --only $name --fresh" } }
+    m
+}
+/// Gives a kit the frames it wants, and says whether there were any. `gather` has read them all once, so one that
+/// cannot be read now was taken away while the ad was being drawn.
+fn supply(mut k: board.Kit) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let all = k.wanted()
+    for w in all {
+        let wrong = try { k.give(w, read(w.file)?)?; "" } catch {
+            Stop { detail } => detail
+            board.Error { detail } => detail
+        }
+        if wrong != "" {
+            std.sys.Stdio.eprintln("bloody-ads: $wrong")
+            assert false
+        }
+    }
+    !all.is_empty()
+}
+
+/// Has frames `first` to `last` rendered into `to`, by a program that is called as `scripts/3d/render` is.
+priv fn have_rendered(tool: str, p: board.Plate, files: [(str, Vec<u8>)], first: u32, last: u32, job: str, to: str) needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    for old in [job.clone(), to.clone()] { if there(old) { let _ = try std.sys.Fs.remove_tree(old) } }
+    make_dir(to)?
+    for (name, bytes) in files {
+        let path = "$job/$name"
+        let end = path.len()
+        while path.byte(end - 1) != '/' { end -= 1 }
+        make_dir("${path[0..end]}")?
+        write(path, bytes)?
+    }
+    let dir = try { std.sys.Fs.resolve(job)? } catch { std.sys.IoError { kind, .. } => fail Stop { detail: "$job: ${kind.message()}" } }
+    let params = "{\"name\":${quoted(p.name)},\"w\":${p.w},\"h\":${p.h},\"fps\":${p.fps},\"frames\":${p.frames()},\"dir\":${quoted(dir)}}"
+    let c = std.sys.command(tool)
+    for a in [job.clone(), script_of(p), to.clone(), engine_of(p), "${p.samples}", "$first", "$last", params] { c.args.push(a.clone()) }
+    c.stderr = .Inherit
+    // A day: a long scene on a small machine takes its time, and Ctrl-C ends it cleanly.
+    c.timeout_ns = 86_400_000_000_000
+    try { let _ = std.sys.Process.run(c)? } catch {
+        std.sys.IoError { kind, .. } => fail Stop { detail: "$tool: ${kind.message()}" }
+        std.sys.Nonzero { .. } => fail Stop { detail: "the plate \"${p.name}\" could not be rendered; the message is above" }
+    }
+    let _ = try std.sys.Fs.remove_tree(job)
+    for n in first..(last + 1) {
+        let path = "$to/${board.frame_file(n)}"
+        if !there(path) { fail Stop { detail: "$tool ended well but wrote no $path" } }
+    }
+    let one = "$to/${board.frame_file(first)}"
+    let .Some(got) = pix.decode(read(one)?, pix.How {}) else { fail Stop { detail: "$one is not a picture this can read" } }
+    if got.w != p.w || got.h != p.h { fail Stop { detail: "$one is ${got.w}x${got.h}, not ${p.w}x${p.h}" } }
+}
+/// Whether the frames in `folder` are whole and were made from `key`.
+priv fn holds(folder: str, key: str) -> bool needs { std.sys.Fs } {
+    try { if record_in(folder)? is .Some(m) { m.key == key && pixels_in(folder, m.frames)? == m.pixels } else { false } } catch { Stop { .. } => false }
+}
+priv fn swap_in(from: str, home: str, kept: str, name: str) needs { std.sys.Fs } fails { Stop } {
+    if there(home) {
+        // What was there may be wanted again when an edit is taken back.
+        let old = if try { record_in(home)? } catch { Stop { .. } => .None } is .Some(m) { "$kept/$name-${m.key[0..16]}" } else { "$kept/$name-old" }
+        if there(old) { let _ = try std.sys.Fs.remove_tree(old) }
+        make_dir(kept)?
+        rename(home, old)?
+    }
+    rename(from, home)?
+}
+/// Brings the frames of `p` up to date in `home`. `kept` holds earlier ones by their hash. Says what it had to do.
+fn make_plate(tool: str, ad: str, p: board.Plate, home: str, kept: str, fresh: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let files = inputs(ad, p)?
+    let key = key_of(p, files)
+    if there(home) && !there("$home/made.json") { fail Stop { detail: "$home is there and was not made by `3d`; give the plate another name, or move it away" } }
+    if !fresh && holds(home, key) { return "up to date" }
+    let up = home.len()
+    while home.byte(up - 1) != '/' { up -= 1 }
+    make_dir("${home[0..up]}")?
+    let earlier = "$kept/${p.name}-${key[0..16]}"
+    if !fresh && holds(earlier, key) {
+        let part = "$kept/${p.name}.part"
+        if there(part) { let _ = try std.sys.Fs.remove_tree(part) }
+        // Aside first: the ones that go out may be kept under any name but this.
+        rename(earlier, part)?
+        swap_in(part, home, kept, p.name)?
+        return "taken from build/3d"
+    }
+    let part = "$kept/${p.name}.part"
+    have_rendered(tool, p, files, 1, p.frames(), "$kept/${p.name}.job", part)?
+    let m = Made { key: move key, still: p.seconds <= 0.0, w: p.w, h: p.h, fps: p.fps, frames: p.frames(), pixels: pixels_in(part, p.frames())? }
+    let json = try { std.json.format_pretty(std.json.encode(m))? } catch { std.json.Bad { .. } => fail Stop { detail: "the record of ${p.name} could not be written down" } }
+    write("$part/made.json", std.bytes.of_str("$json\n"))?
+    swap_in(part, home, kept, p.name)?
+    "rendered"
+}
+priv fn sound_plates(ad: board.Ad) fails { Stop } {
+    let seen: Vec<str> = []
+    for p in ad.plates {
+        if p.name == "" || !std.bytes.of_str(p.name).all({ c => (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' }) { fail Stop { detail: "a plate is called by small letters, figures and _, not \"${p.name}\"" } }
+        if seen.contains(p.name) { fail Stop { detail: "two plates are called \"${p.name}\"" } }
+        if p.w < 16 || p.h < 16 || p.w > 8192 || p.h > 8192 || p.fps == 0 || p.samples == 0 || !(p.seconds >= 0.0 && p.seconds <= 90.0) { fail Stop { detail: "the plate \"${p.name}\" wants 16 to 8192 px a side, up to 90 s, and at least one frame a second and one sample" } }
+        seen.push(p.name.clone())
+    }
+}
+/// The command: all plates of an ad or one, brought up to date, or one frame of each to look at.
+fn give_plates(ad: board.Ad, only: str, fresh: bool, at: f32, out: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    if ad.plates.is_empty() { fail Stop { detail: "this ad has no plates; list one in `about()`: plates: [board.Plate { name: \"cup\", w: 1080, h: 1080 }], and write ads/${ad.name}/3d/cup.js" } }
+    sound_plates(ad)?
+    if only != "" && !ad.plates.any({ p => p.name == only }) { fail Stop { detail: "no plate \"$only\"; there are ${std.text.join([p.name.clone() for p in ad.plates], ", ")}" } }
+    for p in ad.plates {
+        if only != "" && p.name != only { continue }
+        let began = std.sys.Clock.now()
+        let size = "${p.w}x${p.h}, ${engine_of(p)} at ${p.samples} samples"
+        if at >= 0.0 {
+            let n = std.num.min(p.frames(), std.f32.floor(at * p.fps.to_f32() + 0.01).to_u32() + 1)
+            let part = "build/3d/${ad.name}/${p.name}.look"
+            have_rendered(RENDER, p, inputs(ad.name, p)?, n, n, "build/3d/${ad.name}/${p.name}.job", part)?
+            make_dir(out)?
+            let path = "$out/${ad.name}-3d-${p.name}.png"
+            rename("$part/${board.frame_file(n)}", path)?
+            let _ = try std.sys.Fs.remove_tree(part)
+            say("$path  frame $n of ${p.frames()}, $size  ${ms(began)}")
+            continue
+        }
+        let home = home_of(ad.name, p.name)
+        let what = make_plate(RENDER, ad.name, p, home, "build/3d/${ad.name}", fresh)?
+        say("$home  ${if p.seconds <= 0.0 { "a still" } else { "${p.frames()} frames at ${p.fps} fps" }}, $size: $what  ${ms(began)}")
+    }
+}

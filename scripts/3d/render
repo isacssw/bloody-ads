@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# One 3D scene as frames: render <job folder> <script in it> <folder to write> <engine> <samples> <first> <last> <params>
+# `./bloody-ads 3d` calls this. The job folder holds the script and the files it said it uses, and nothing else.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$HERE/ba"
+[[ -n "$BA" ]] || { echo "3d: Baku is not here; ./bloody-ads setup --with-3d brings it" >&2; exit 2; }
+mkdir -p "$3"
+JOB="$(cd "$1" && pwd)" SCRIPT="$2" OUT="$(cd "$3" && pwd)" ENGINE="$4" SAMPLES="$5" FIRST="$6" LAST="$7" PARAMS="$8"
+SESSION="bloody-ads-$$"
+LOG="$OUT/baku.log"
+# Whatever happens, no Blender stays behind.
+trap '"$BA" --session "$SESSION" session.shutdown > /dev/null 2>&1 || true' EXIT
+trap 'exit 130' INT TERM HUP
+# Ctrl-C ends the command that called this but does not reach here, so each step also ends when its caller is gone.
+baku() {
+    "$BA" --session "$SESSION" "$@" > "$LOG" 2>&1 &
+    local step=$!
+    while kill -0 "$step" 2> /dev/null; do
+        kill -0 "$PPID" 2> /dev/null || exit 130
+        sleep 0.2
+    done
+    wait "$step" || { cat "$LOG" >&2; exit 1; }
+}
+# Baku writes frames in one go and says nothing until then.
+echo "3d: rendering $SCRIPT, frames $FIRST to $LAST; a long one takes minutes" >&2
+SETTINGS="{\"job\":\"$JOB\",\"engine\":\"$ENGINE\",\"samples\":$SAMPLES,\"scene\":$PARAMS}"
+baku session.reset
+baku script "$HERE/before.js" --params "$SETTINGS"
+baku script "$JOB/$SCRIPT" --root "$JOB" --module_paths "$JOB" --params "$PARAMS"
+baku script "$HERE/after.js" --params "$SETTINGS"
+baku render.sequence --out_dir "$OUT" --frame_start "$FIRST" --frame_end "$LAST"
+# A picture without light or without anything in it is a mistake more often than an idea.
+if grep -q '"blank_frames"' "$LOG"; then echo "3d: some frames are one flat colour: $(sed -n 's/.*"blank_frames":\(\[[^]]*\]\).*/\1/p' "$LOG")" >&2; fi
+rm -f "$LOG"

@@ -52,6 +52,7 @@ around a focus. `b.lay_photo(photo, rect)` draws without a mark. `b.claim(rect, 
 drew there, such as a logo from paths, is a mark; `clear` is the room it wants. Claim after drawing, outside of faded or
 blurred groups, and only the place it takes up: each half has to hold more than ground, light and shadow. A photograph
 that fills the canvas is a ground: `lay_photo` it, then claim where the product is in it.
+`b.footage("name", second)` is the frame of a 3D plate at its own second, a photo like the others: see [3d.md](3d.md).
 
 ## Shapes and light
 

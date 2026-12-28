@@ -1,0 +1,6 @@
+# Sourced by the scripts beside it. Sets BA to Baku's CLI, or to nothing when it is not here. The installer links it
+# into ~/.local/bin, which is not on every PATH; another program may be called `ba` too, so it has to say who it is.
+BA=""
+for f in "${BLOODY_ADS_BA:-}" "$(command -v ba || true)" "$HOME/.local/bin/ba"; do
+    if [[ -z "$BA" && -x "$f" ]] && [[ "$("$f" --version 2>/dev/null)" == "ba "[0-9]* ]]; then BA="$f"; fi
+done

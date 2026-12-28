@@ -1,7 +1,7 @@
 /// The commands of an ad.
 namespace host
 
-priv struct Asked { cmd: str, sets: Vec<(str, str)>, take: str, save: str, format: str, at: f32, feed: bool, ui: bool, json: bool, stills: bool, mute: bool, unjudged: bool, crop: str, out: str, voice: Wanted = Wanted {} }
+priv struct Asked { cmd: str, sets: Vec<(str, str)>, take: str, save: str, format: str, at: f32, feed: bool, ui: bool, json: bool, stills: bool, mute: bool, unjudged: bool, crop: str, out: str, only: str = "", fresh: bool = false, voice: Wanted = Wanted {} }
 priv fn usage(ad: str) -> str {
     "bloody-ads <command> $ad [--set name=\"value\"]... [--take name]
 
@@ -21,6 +21,8 @@ priv fn usage(ad: str) -> str {
            --with program | --wav file     another voice, or a recording
            --scene name                    it has to fit this scene, not only the film
            --as name                       another file than voice.wav in ads/$ad/assets
+  3d       [--only name] [--fresh]        render the ad's plates with Baku, those that are not up to date
+           --at 1.5                        one frame of each into out/, to look at first
   save <take>                              keep the values of --take and --set as a new take
 
   --format all   every canvas the ad lists
@@ -39,6 +41,7 @@ priv fn ask(args: Vec<str>) -> Asked fails { Stop } {
         if x == "--ui" { a.ui = true; continue }
         if x == "--json" { a.json = true; continue }
         if x == "--stills" { a.stills = true; continue }
+        if x == "--fresh" { a.fresh = true; continue }
         if x == "--mute" { a.mute = true; continue }
         if x == "--no-check" { a.unjudged = true; continue }
         if !x.starts_with("--") {
@@ -51,7 +54,7 @@ priv fn ask(args: Vec<str>) -> Asked fails { Stop } {
         if x == "--set" {
             let .Some(cut) = (try v.find("=")).ok() else { fail Stop { detail: "--set wants name=value, got \"$v\"" } }
             a.sets.push(("${v[0..cut]}", unfold(v[(cut + 1)..])))
-        } else if x == "--take" { a.take = v } else if x == "--format" { a.format = v } else if x == "--crop" { a.crop = v } else if a.voice.take(x, v)? {} else if x == "--out" { a.out = v } else if x == "--at" {
+        } else if x == "--take" { a.take = v } else if x == "--format" { a.format = v } else if x == "--crop" { a.crop = v } else if a.voice.take(x, v)? {} else if x == "--out" { a.out = v } else if x == "--only" { a.only = v } else if x == "--at" {
             a.at = (try std.num.parse_f32(v)).ok() ?? -1.0
             if !(a.at >= 0.0 && a.at < 100_000.0) { fail Stop { detail: "--at wants seconds from 0 on, got \"$v\"" } }
         } else { fail Stop { detail: "unknown option $x" } }
@@ -64,8 +67,8 @@ priv fn ask(args: Vec<str>) -> Asked fails { Stop } {
 }
 /// A line break is written `\n` on the command line and in a take.
 priv fn unfold(s: str) -> str { "${s.replace("\\n", "\n")}" }
-priv fn say(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out("$text\n") }
-priv fn ms(from: u64) -> str needs { std.sys.Clock } { "${(std.sys.Clock.now() - from) / 1_000_000} ms" }
+fn say(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out("$text\n") }
+fn ms(from: u64) -> str needs { std.sys.Clock } { "${(std.sys.Clock.now() - from) / 1_000_000} ms" }
 
 /// Runs one ad with the arguments it was started with, and ends the process: 0 for well, 1 for an ad
 /// that does not pass, 2 for a question that cannot be answered.
@@ -116,6 +119,7 @@ priv fn go<A: board.Art + std.Shareable>(art: A, ad: board.Ad, args: Vec<str>) -
         }
         return true
     }
+    if a.cmd == "3d" { give_plates(ad, a.only, a.fresh, a.at, dir)?; return true }
     let stuff = gather(ad)?
     if a.cmd == "save" {
         if a.save == "" { fail Stop { detail: "save wants a name for the take" } }
@@ -142,7 +146,7 @@ priv fn go<A: board.Art + std.Shareable>(art: A, ad: board.Ad, args: Vec<str>) -
             return false
         }
     }
-    let team = workers(stuff)?
+    let team = workers(ad.name, stuff)?
     make_dir(dir)?
     let began = std.sys.Clock.now()
     let stem = "$dir/${ad.name}${if a.take == "" { "" } else { "-${a.take}" }}"
@@ -274,7 +278,7 @@ priv fn steady(got: Coded, f: core.Format) -> bool needs { std.sys.Stdio } {
 }
 
 /// One canvas after another at every time given, drawn in parallel.
-priv fn at_once<A: board.Art + std.Shareable>(art: A, c: core.Controls, shapes: Vec<core.Format>, times: Vec<f32>, open: f32, mut team: Vec<Worker>) -> Vec<(core.Format, board.Shot)> needs { std.tasks.Tasks } {
+priv fn at_once<A: board.Art + std.Shareable>(art: A, c: core.Controls, shapes: Vec<core.Format>, times: Vec<f32>, open: f32, mut team: Vec<Worker>) -> Vec<(core.Format, board.Shot)> needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } {
     let jobs: Vec<(core.Format, f32)> = []
     for f in shapes { for t in times { jobs.push((f.clone(), t)) } }
     let out: Vec<(core.Format, board.Shot)> = []
@@ -283,7 +287,7 @@ priv fn at_once<A: board.Art + std.Shareable>(art: A, c: core.Controls, shapes: 
         std.tasks.par_for_chunks_mut(mut team[..], 1) { i, mut chunk =>
             if from + i < jobs.len() {
                 let t = jobs[from + i].1
-                chunk[0].shot = .Some(board.expose(art, jobs[from + i].0, t, open, c, mut chunk[0].kit))
+                chunk[0].shot = .Some(drawn(art, jobs[from + i].0, t, open, c, mut chunk[0].kit))
             }
         }
         for i in 0..team.len() { if from + i < jobs.len() { if team[i].shot is .Some(s) { out.push((jobs[from + i].0.clone(), s.clone())) } } }
@@ -305,19 +309,19 @@ priv fn judge<A: board.Art + std.Shareable>(art: A, ad: board.Ad, c: core.Contro
     let began = std.sys.Clock.now()
     let jobs: Vec<Job> = []
     for f in shots {
-        let kit = try { kit_of(stuff)? } catch { board.Error { detail } => fail Stop { detail } }
+        let kit = try { kit_of(ad.name, stuff)? } catch { board.Error { detail } => fail Stop { detail } }
         jobs.push(Job { format: f.clone(), kit: move kit, found: check.Report { findings: [], exempt: [] }, size: 0 })
     }
     let t = ad.poster()
     std.tasks.par_for_chunks_mut(mut jobs[..], 1) { _, mut chunk =>
-        chunk[0].found = check.review(art, ad, c, chunk[0].format, mut chunk[0].kit)
-        let s = board.shoot(art, chunk[0].format, t, c, false, mut chunk[0].kit)
+        chunk[0].found = check.review(art, ad, c, chunk[0].format, mut chunk[0].kit, { mut k => supply(mut k) })
+        let s = drawn(art, chunk[0].format, t, 0.0, c, mut chunk[0].kit)
         chunk[0].size = match pix.png_of(pix.Pixels { w: s.w, h: s.h, rgba: s.rgba.clone(), opaque: true }) { .Some(b) => b.len(), .None => 0 }
     }
-    let all: Vec<check.Finding> = []
+    let all = check.plates([check.Plate { name: p.name.clone(), stale: outdated(ad.name, p)? } for p in ad.plates])
     if ad.runs() is .Some(_) {
         let h = soundtrack(art, ad, c, false)?
-        all = heard_of(ad, h, stuff)?
+        for x in heard_of(ad, h, stuff)? { all.push(x.clone()) }
     }
     for j in jobs {
         for x in j.found.findings { all.push(x.clone()) }
@@ -355,7 +359,7 @@ priv fn excuses(ad: str, all: Vec<check.Exempt>) -> Vec<str> {
     }
     out
 }
-priv fn quoted(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")}\"" }
+fn quoted(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")}\"" }
 priv fn json_of(x: check.Finding) -> str {
     "{\"rule\":${quoted(x.rule)},\"format\":${quoted(x.format)},\"t\":${x.t},\"on\":${quoted(x.on)},\"measured\":${quoted(x.measured)},\"limit\":${quoted(x.limit)},\"fix\":${quoted(x.fix)}}"
 }
@@ -377,7 +381,7 @@ priv fn proved<A: board.Art + std.Shareable>(art: A, ad: board.Ad, c: core.Contr
         let began = std.sys.Clock.now()
         let runs: Vec<(str, Vec<str>, str)> = []
         for turn in 0..2u32 {
-            let team = workers(stuff)?
+            let team = workers(ad.name, stuff)?
             let still = png(at_once(art, c, [f.clone()], [ad.poster()], 0.0, mut team)[0].1)?
             let frames: Vec<str> = []
             let coded = ""

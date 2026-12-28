@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Baku, the headless Blender that `./bloody-ads 3d` renders with, by its own installer: it checks the signature of the
+# release and puts it in ~/.local/share/baku, linked from ~/.local/bin. One that is already here is used as it is.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+source scripts/3d/ba
+if [[ -z "$BA" ]]; then
+    GET=$(mktemp)
+    trap 'rm -f "$GET"' EXIT
+    # In two steps, so that half a script is never run.
+    curl -fsSL --retry 3 -o "$GET" https://anoma.ly/release/baku/cli/stable/install
+    sh "$GET"
+fi
+scripts/3d/status

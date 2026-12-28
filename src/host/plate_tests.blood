@@ -1,0 +1,97 @@
+/// 3D without Baku: shell scripts stand in, once for the renderer and once for `ba` itself.
+namespace host
+
+priv fn runs_as(path: str, text: str) needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    write(path, std.bytes.of_str(text))?
+    let c = std.sys.command("chmod")
+    for a in ["+x", path.clone()] { c.args.push(a.clone()) }
+    try { let _ = std.sys.Process.run(c)? } catch { _ => fail Stop { detail: "chmod" } }
+}
+priv fn swatch(w: u32, h: u32, red: u8) -> Vec<u8> {
+    let px: Vec<u8> = []
+    for _ in 0..(w * h) { for v in [red, 0u8, 0u8, 255u8] { px.push(v) } }
+    pix.png_of(pix.Pixels { w, h, rgba: move px, opaque: true }) ?? []
+}
+/// An ad's folder, as seen from `ads/`, that no build of the ads comes across.
+priv const AD: str = "../build/plate-ad"
+priv fn scene(text: str, model: str) needs { std.sys.Fs } fails { Stop } {
+    make_dir("build/plate-ad/3d/models")?
+    write("build/plate-ad/3d/cup.js", std.bytes.of_str(text))?
+    write("build/plate-ad/3d/models/cup.glb", std.bytes.of_str(model))?
+}
+priv fn plate() -> board.Plate { board.Plate { name: "cup", w: 20, h: 16, seconds: 0.1, uses: ["models/cup.glb"] } }
+/// Copies one picture for each frame and notes that it was asked; the job has to hold the script and the model.
+priv fn stand_in_renderer(dir: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    write("$dir/a.png", swatch(20, 16, 200))?
+    let tool = "$dir/render"
+    runs_as(tool, "#!/bin/sh\necho \"$$4 $$5 $$6 $$7\" >> $dir/asked\n[ -f \"$$1/$$2\" ] && [ -f \"$$1/models/cup.glb\" ] || exit 4\ngrep -q broken \"$$1/$$2\" && exit 3\ngrep -q idle \"$$1/$$2\" && exit 0\ni=$$6\nwhile [ $$i -le $$7 ]; do cp $dir/a.png \"$$3/$$(printf 'frame_%04d.png' $$i)\"; i=$$((i + 1)); done\n")?
+    tool
+}
+
+test "a plate is rendered once, kept by what it was made from, and taken back when an edit is" { provide { std.sys.Host } {
+    let dir = folder("plates")?
+    let tool = stand_in_renderer(dir)?
+    let (home, kept) = ("$dir/assets/3d/cup", "$dir/kept")
+    let asked = "$dir/asked"
+    scene("one", "a model")?
+    assert make_plate(tool, AD, plate(), home, kept, false)? == "rendered"
+    let .Some(m) = record_in(home)? else { assert false; return }
+    assert m.frames == 3 && !m.still && m.w == 20 && there("$home/frame_0003.png") && !there("$home/frame_0004.png")
+    assert make_plate(tool, AD, plate(), home, kept, false)? == "up to date"
+    assert text_of(asked)? == "CYCLES 64 1 3\n"
+    // The script, a file it uses and every setting are each part of the hash.
+    for p in [board.Plate { w: 24, ..plate() }, board.Plate { seconds: 0.2, ..plate() }, board.Plate { fps: 60, ..plate() }, board.Plate { samples: 65, ..plate() }, board.Plate { engine: .Eevee, ..plate() }] { assert key_of(p, inputs(AD, p)?) != m.key }
+    scene("one", "another model")?
+    assert key_of(plate(), inputs(AD, plate())?) != m.key
+    scene("two", "a model")?
+    assert make_plate(tool, AD, plate(), home, kept, false)? == "rendered"
+    scene("one", "a model")?
+    assert make_plate(tool, AD, plate(), home, kept, false)? == "taken from build/3d"
+    assert text_of(asked)? == "CYCLES 64 1 3\nCYCLES 64 1 3\n" && holds(home, m.key)
+    // One that was touched, and one that is asked for anew, are rendered again.
+    write("$home/frame_0002.png", swatch(20, 16, 9))?
+    assert make_plate(tool, AD, plate(), home, kept, false)? == "rendered"
+    assert make_plate(tool, AD, plate(), home, kept, true)? == "rendered"
+    // What fails leaves the last one alone.
+    for (text, want) in [("broken", "could not be rendered"), ("idle", "wrote no")] {
+        scene(text, "a model")?
+        assert why(try make_plate(tool, AD, plate(), home, kept, false)).contains(want) && holds(home, m.key)
+    }
+    scene("one", "a model")?
+    assert why(try make_plate(tool, AD, board.Plate { h: 17, ..plate() }, home, kept, false)).contains("not 20x17")
+    make_dir("$dir/assets/3d/own")?
+    assert why(try make_plate(tool, AD, plate(), "$dir/assets/3d/own", kept, false)).contains("not made by")
+} }
+test "what a plate cannot be made from says why" { provide { std.sys.Host } {
+    assert why(try inputs("nobody", plate())).contains("ads/nobody/3d/cup.js")
+    assert why(try made_of("nobody", "cup")).contains("./bloody-ads 3d nobody --only cup")
+    let ad = board.Ad { name: "x", idea: "", faces: [], plates: [plate(), plate()] }
+    assert why(try sound_plates(ad)).contains("two plates")
+    ad.plates = [board.Plate { name: "../x", w: 100, h: 100 }]
+    assert why(try sound_plates(ad)).contains("small letters")
+    ad.plates = [board.Plate { name: "x", w: 100, h: 100, seconds: 900.0 }]
+    assert why(try sound_plates(ad)).contains("up to 90 s")
+} }
+/// Runs a script of `scripts/3d` with `ba` standing in for Baku; gives back whether it ended well.
+priv fn with_ba(dir: str, args: [str]) -> bool needs { std.sys.Process } {
+    let c = std.sys.command("env")
+    c.args.push("BLOODY_ADS_BA=$dir/ba")
+    for a in args { c.args.push(a.clone()) }
+    try { let _ = std.sys.Process.run(c)?; true } catch {
+        std.sys.IoError { .. } => false
+        std.sys.Nonzero { .. } => false
+    }
+}
+test "Baku is always sent home, however a render ends" { provide { std.sys.Host } {
+    let dir = folder("baku")?
+    runs_as("$dir/ba", "#!/bin/sh\n[ \"$$1\" = --version ] && { echo 'ba 0.0.0 (test)'; exit 0; }\nshift 2\necho \"$$1\" >> $dir/calls\ncase \"$$1\" in script) grep -q broken \"$$2\" && exit 1 ;; session.ping) echo '{\"blender_version\":\"0.0\",\"pong\":true}' ;; esac\nexit 0\n")?
+    make_dir("$dir/job")?
+    for (text, ends) in [("fine", true), ("broken", false)] {
+        write("$dir/job/cup.js", std.bytes.of_str(text))?
+        write("$dir/calls", [])?
+        assert with_ba(dir, ["scripts/3d/render", "$dir/job", "cup.js", "$dir/out", "CYCLES", "8", "1", "3", "{\"w\":20}"]) == ends
+        let calls = text_of("$dir/calls")?
+        assert calls.starts_with("session.reset\nscript\nscript\n") && calls.ends_with("session.shutdown\n") && calls.contains("render.sequence") == ends
+    }
+    assert with_ba(dir, ["scripts/3d/status"]) && text_of("$dir/calls")?.ends_with("session.ping\nsession.shutdown\n")
+} }
